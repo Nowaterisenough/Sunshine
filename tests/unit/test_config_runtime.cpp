@@ -117,6 +117,13 @@ namespace platf {
       return device_info_map_t {};
     }
   }  // namespace display_device
+#else
+  namespace display_device {
+    std::string
+    find_one_of_the_available_devices(const std::string &) {
+      return {};
+    }
+  }  // namespace display_device
 #endif
 
 namespace logging {
