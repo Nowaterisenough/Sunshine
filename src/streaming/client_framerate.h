@@ -16,6 +16,12 @@ namespace streaming {
   /// The highest rate the host takes from an announcement; a larger number is a broken client, not a display.
   constexpr int max_client_framerate = 1000;
 
+  // A live FPS change must be representable as a positive integer rate too.
+  constexpr bool
+  dynamic_fps_in_range(double fps) {
+    return fps >= 1.0 && fps <= max_client_framerate;
+  }
+
   /// The rate to stream at for an announced `requested` value: itself when usable, otherwise the default or the highest rate.
   constexpr int
   usable_client_framerate(int requested) {

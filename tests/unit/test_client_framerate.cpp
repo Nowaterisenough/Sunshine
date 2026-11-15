@@ -81,3 +81,17 @@ TEST(ClientFramerate, EffectiveRateNeverExceedsItsBound) {
     }
   }
 }
+
+TEST(ClientFramerate, DynamicFpsRangeIsOneToOneThousand) {
+  EXPECT_TRUE(streaming::dynamic_fps_in_range(1.0));
+  EXPECT_TRUE(streaming::dynamic_fps_in_range(59.94));
+  EXPECT_TRUE(streaming::dynamic_fps_in_range(1000.0));
+  EXPECT_FALSE(streaming::dynamic_fps_in_range(0.0));
+  EXPECT_FALSE(streaming::dynamic_fps_in_range(0.999));
+  EXPECT_FALSE(streaming::dynamic_fps_in_range(1e-12)) << "positive but far below one frame per second";
+  EXPECT_FALSE(streaming::dynamic_fps_in_range(-60.0));
+  EXPECT_FALSE(streaming::dynamic_fps_in_range(1000.5));
+  EXPECT_FALSE(streaming::dynamic_fps_in_range(std::numeric_limits<double>::quiet_NaN()));
+  EXPECT_FALSE(streaming::dynamic_fps_in_range(std::numeric_limits<double>::infinity()));
+  EXPECT_FALSE(streaming::dynamic_fps_in_range(static_cast<double>(1e-12f))) << "a float from the wire widened to double";
+}
