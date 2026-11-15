@@ -19,6 +19,7 @@
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
 
+#include "test_temp_paths.h"
 #include "src/config.h"
 #include "src/display_device/display_device.h"
 #include "src/globals.h"
@@ -39,12 +40,8 @@ bool is_running_as_system_user = false;
 namespace platf {
   std::filesystem::path
   appdata() {
-    static const auto directory = [] {
-      const auto path = std::filesystem::temp_directory_path() / "sunshine_config_runtime_tests";
-      std::filesystem::create_directories(path);
-      return path;
-    }();
-    return directory;
+    static test_support::ScopedTempDir directory { "sunshine_config_runtime_tests" };
+    return directory.path();
   }
 
   std::string
@@ -139,10 +136,7 @@ namespace {
     temporary_clients_config_t():
         original_path_(config::sunshine.config_file),
         original_clients_(config::get_clients_config()),
-        path_(
-          std::filesystem::temp_directory_path() /
-          ("sunshine_clients_config_test_" + std::to_string(reinterpret_cast<std::uintptr_t>(this)) + ".conf")
-        ) {
+        path_(test_support::unique_temp_path("sunshine_clients_config_test").replace_extension("conf")) {
       config::sunshine.config_file = path_.string();
       std::ofstream(path_, std::ios::binary | std::ios::trunc) << "sunshine_name = retained\n";
     }

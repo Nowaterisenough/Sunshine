@@ -8,6 +8,7 @@
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
 
+#include "test_temp_paths.h"
 #include "src/config.h"
 #include "src/crypto.h"
 #include "src/httpcommon.h"
@@ -27,7 +28,7 @@ namespace {
     crypto::creds_t second;
 
     void SetUp() override {
-      directory = std::filesystem::temp_directory_path() / ("sunshine-pairing-policy-" + uuid_util::uuid_t::generate().string());
+      directory = test_support::unique_temp_path("sunshine-pairing-policy");
       std::filesystem::create_directories(directory);
       original_state = config::nvhttp.file_state;
       original_id = http::unique_id;
