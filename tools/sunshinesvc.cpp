@@ -577,7 +577,8 @@ ServiceMain(DWORD dwArgc, LPTSTR *lpszArgv) {
     }
   };
 
-  // Loop every 3 seconds until the stop event is set or Sunshine.exe is running
+  sunshinesvc::CoreRestartBackoff core_backoff;
+  std::uint64_t core_retry_at_ms = 0;
   while (WaitForSingleObject(stop_event, 3000) != WAIT_OBJECT_0) {
     auto console_session_id = WTSGetActiveConsoleSessionId();
     if (console_session_id == 0xFFFFFFFF) {
@@ -588,11 +589,25 @@ ServiceMain(DWORD dwArgc, LPTSTR *lpszArgv) {
     if (gui_agent_session_id != console_session_id) {
       CloseGuiAgentHandle(gui_agent);
       gui_agent_session_id = console_session_id;
+      core_backoff.reset();
+      core_retry_at_ms = 0;
       gui_agent_last_error = ERROR_SUCCESS;
       gui_agent_retry_at_ms = 0;
       gui_agent_backoff.reset();
       gui_agent_restart_policy.resume_supervision();
       gui_agent_log_limiter.reset();
+    }
+
+    // Keep supervising the GUI while repeated startup failures delay the core.
+    if (GetTickCount64() < core_retry_at_ms) {
+      if (gui_agent.handle != NULL && WaitForSingleObject(gui_agent.handle, 0) == WAIT_OBJECT_0) {
+        handle_gui_agent_exit();
+      }
+      if (gui_agent.handle == NULL && RetryWaitTimeout(gui_agent_retry_at_ms) == 0) {
+        if (gui_agent_restart_policy.launch_allowed()) acquire_gui_agent();
+        else reattach_gui_agent();
+      }
+      continue;
     }
 
     auto console_token = DuplicateTokenForSession(console_session_id);
@@ -632,6 +647,8 @@ ServiceMain(DWORD dwArgc, LPTSTR *lpszArgv) {
       CloseHandle(job_handle);
       continue;
     }
+
+    const auto core_started_at = GetTickCount64();
 
     // The GUI may have exited after the previous Core stopped, while no inner
     // wait loop was active. Reap that lifecycle's process before a new Core
@@ -715,8 +732,17 @@ ServiceMain(DWORD dwArgc, LPTSTR *lpszArgv) {
         case WAIT_OBJECT_0 + 1: {
           // Sunshine terminated itself.
 
-          DWORD exit_code;
-          if (GetExitCodeProcess(process_info.hProcess, &exit_code) && exit_code == ERROR_SHUTDOWN_IN_PROGRESS) {
+          DWORD exit_code = ERROR_PROCESS_ABORTED;
+          GetExitCodeProcess(process_info.hProcess, &exit_code);
+          const auto now = GetTickCount64();
+          const auto wait = sunshinesvc::core_restart_wait(core_backoff, now - core_started_at,
+            exit_code == ERROR_SUCCESS || exit_code == ERROR_SHUTDOWN_IN_PROGRESS, now);
+          core_retry_at_ms = wait.not_before_tick;
+          if (wait.delay_ms > 0) {
+            WriteServiceLog(log_file_handle, "Sunshine.exe exited with code " + std::to_string(exit_code) +
+              " shortly after startup; retrying in " + std::to_string(wait.delay_ms) + " ms");
+          }
+          if (exit_code == ERROR_SHUTDOWN_IN_PROGRESS) {
             // Sunshine is asking for us to shut down, so gracefully stop ourselves.
             SetEvent(stop_event);
           }

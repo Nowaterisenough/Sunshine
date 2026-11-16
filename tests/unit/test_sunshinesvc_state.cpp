@@ -67,3 +67,54 @@ TEST(GuiAgentCrashLogLimiter, LogsStateChangesAndPeriodicReminders) {
   limiter.reset();
   EXPECT_TRUE(limiter.should_log_acquisition(false));
 }
+
+TEST(CoreRestartBackoff, FirstTwoQuickFailuresAreRetriedAtOnce) {
+  sunshinesvc::CoreRestartBackoff backoff;
+
+  EXPECT_EQ(backoff.next_delay(1300, false), 0U);
+  EXPECT_EQ(backoff.next_delay(1300, false), 0U);
+}
+
+TEST(CoreRestartBackoff, FurtherQuickFailuresWaitLongerUpToTheLimit) {
+  sunshinesvc::CoreRestartBackoff backoff;
+  constexpr std::array expected { 0U, 0U, 5000U, 10000U, 20000U, 40000U, 60000U, 60000U };
+
+  for (std::size_t index = 0; index < expected.size(); ++index) {
+    SCOPED_TRACE(index);
+    EXPECT_EQ(backoff.next_delay(1300, false), expected[index]);
+  }
+}
+
+TEST(CoreRestartBackoff, ARunOfAMinuteOrAnAskedForExitStartsTheCountAgain) {
+  sunshinesvc::CoreRestartBackoff backoff;
+
+  for (int i = 0; i < 4; ++i) backoff.next_delay(1300, false);
+  EXPECT_EQ(backoff.next_delay(sunshinesvc::CORE_STABLE_RUNTIME_MS, false), 0U);
+  EXPECT_EQ(backoff.next_delay(1300, false), 0U);
+  EXPECT_EQ(backoff.next_delay(1300, false), 0U);
+  EXPECT_EQ(backoff.next_delay(1300, false), 5000U);
+
+  EXPECT_EQ(backoff.next_delay(500, true), 0U);
+  EXPECT_EQ(backoff.next_delay(1300, false), 0U);
+}
+
+TEST(CoreRestartBackoff, AZeroWaitReplacesTheDeadlineOfEarlierFailures) {
+  sunshinesvc::CoreRestartBackoff backoff;
+  constexpr std::uint64_t now_tick = 100'000;
+
+  // three quick failures put the count past its free retries; a fourth one is told to wait
+  for (int i = 0; i < 3; ++i) sunshinesvc::core_restart_wait(backoff, 1300, false, now_tick);
+  const auto blocked = sunshinesvc::core_restart_wait(backoff, 1300, false, now_tick);
+  EXPECT_GT(blocked.delay_ms, 0U);
+  EXPECT_EQ(blocked.not_before_tick, now_tick + blocked.delay_ms);
+
+  // a core that ran a minute resets the count: its end clears the deadline, and the next pass may start the core at once
+  const auto adopted = sunshinesvc::core_restart_wait(backoff, sunshinesvc::CORE_STABLE_RUNTIME_MS, false, 200'000);
+  EXPECT_EQ(adopted.delay_ms, 0U);
+  EXPECT_EQ(adopted.not_before_tick, 200'000U);
+
+  // an end the service asked for does the same
+  const auto asked_for = sunshinesvc::core_restart_wait(backoff, 500, true, 300'000);
+  EXPECT_EQ(asked_for.delay_ms, 0U);
+  EXPECT_EQ(asked_for.not_before_tick, 300'000U);
+}
