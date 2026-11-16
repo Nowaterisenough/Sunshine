@@ -97,7 +97,8 @@ namespace audio {
 
     std::unique_ptr<platf::audio_control_t> control;
 
-    std::mutex sink_mutex;
+    mutable std::mutex sink_mutex;
+    bool awaiting_default_output = false;
     bool restore_sink;
     platf::sink_t sink;
   };

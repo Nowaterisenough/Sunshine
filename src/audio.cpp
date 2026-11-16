@@ -20,6 +20,7 @@ extern "C" {
 
 // local includes
 #include "audio.h"
+#include "audio_default_wait.h"
 #include "audio_sink_switch.h"
 #include "config.h"
 #include "globals.h"
@@ -481,6 +482,22 @@ namespace audio {
     }
     BOOST_LOG(debug) << "Audio capture: context reference acquired successfully";
 
+    bool awaiting_output;
+    {
+      std::lock_guard lock { ref->sink_mutex };
+      awaiting_output = ref->awaiting_default_output;
+    }
+    if (awaiting_output) {
+      auto initial = audio_default_wait::wait_for_sink(*ref->control, [&] { return shutdown_event->peek(); });
+      if (!initial) return;
+      std::lock_guard lock { ref->sink_mutex };
+      if (ref->awaiting_default_output) {
+        ref->sink = std::move(*initial);
+        ref->awaiting_default_output = false;
+        BOOST_LOG(info) << "Default playback device available; starting audio capture"sv;
+      }
+    }
+
     auto init_failure_fg = util::fail_guard([&shutdown_event]() {
       BOOST_LOG(error) << "Unable to initialize audio capture. The stream will not have audio."sv;
 
@@ -549,14 +566,11 @@ namespace audio {
     auto sink = select_sink(applied_host_audio);
     if (!ref->sink_flag->exchange(true, std::memory_order_acquire) && !apply_sink(sink)) return;
     auto mic = open_microphone(sink);
-    if (!mic) {
+    if (!mic && !control->default_output_missing()) {
       BOOST_LOG(error) << "Audio capture: failed to initialize microphone";
       return;
     }
-
-    // Audio is initialized, so we don't want to print the failure message
     init_failure_fg.disable();
-    BOOST_LOG(info) << "Audio capture initialized successfully, entering sampling loop";
 
     // Capture takes place on this thread
     platf::adjust_thread_priority(platf::thread_priority_e::critical);
@@ -571,7 +585,15 @@ namespace audio {
       shutdown_event->view();
     });
 
+    audio_default_wait::once_per_session_t notices;
     while (!shutdown_event->peek()) {
+      if (!mic && control->default_output_missing()) {
+        if (notices.first(audio_default_wait::reason::no_default)) {
+          BOOST_LOG(warning) << "Playback device disconnected; waiting for a default output"sv;
+        }
+        control->wait_for_default_output(1s);
+        continue;
+      }
       const bool desired = host_audio();
       if (desired != applied_host_audio) {
         auto target = select_sink(desired);
@@ -589,7 +611,7 @@ namespace audio {
         mic = open_microphone(sink);
         if (!mic) {
           BOOST_LOG(warning) << "Couldn't re-initialize audio input"sv;
-          shutdown_event->view(1s);
+          shutdown_event->view(5s);
           continue;
         }
       }
@@ -658,7 +680,11 @@ namespace audio {
       return false;
     }
 
-    const std::string &sink = ctx.sink.host.empty() ? config::audio.sink : ctx.sink.host;
+    std::string sink;
+    {
+      std::lock_guard lock { ctx.sink_mutex };
+      sink = ctx.sink.host.empty() ? config::audio.sink : ctx.sink.host;
+    }
     if (sink.empty()) {
       return false;
     }
@@ -709,8 +735,14 @@ namespace audio {
     }
 
     auto sink = ctx.control->sink_info();
+    if (!sink && !ctx.control->default_output_missing()) sink = ctx.control->sink_info();
+    if (!sink && ctx.control->default_output_missing()) {
+      ctx.awaiting_default_output = true;
+      BOOST_LOG(warning) << "No default playback device; streaming without audio until one becomes available"sv;
+      fg.disable();
+      return 0;
+    }
     if (!sink) {
-      // Let the calling code know it failed
       ctx.control.reset();
       return 0;
     }

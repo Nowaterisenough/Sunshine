@@ -5,6 +5,7 @@
 #define INITGUID
 
 // platform includes
+#include "src/audio_default_wait.h"
 #include <audioclient.h>
 #include <avrt.h>
 #include <chrono>
@@ -387,20 +388,16 @@ namespace platf::audio {
   }
 
   device_t
-  default_device(device_enum_t &device_enum) {
+  default_device_quiet(device_enum_t &device_enum) {
     device_t device;
-    HRESULT status;
-    status = device_enum->GetDefaultAudioEndpoint(
-      eRender,
-      eConsole,
-      &device);
+    if (FAILED(device_enum->GetDefaultAudioEndpoint(eRender, eConsole, &device))) return nullptr;
+    return device;
+  }
 
-    if (FAILED(status)) {
-      BOOST_LOG(error) << "Couldn't get default audio endpoint [0x"sv << util::hex(status).to_string_view() << ']';
-
-      return nullptr;
-    }
-
+  device_t
+  default_device(device_enum_t &device_enum) {
+    auto device = default_device_quiet(device_enum);
+    if (!device) BOOST_LOG(debug) << "Default playback device unavailable"sv;
     return device;
   }
 
@@ -859,13 +856,24 @@ namespace platf::audio {
 
   class audio_control_t: public ::platf::audio_control_t {
   public:
+    bool
+    default_output_missing() override {
+      return !default_device_quiet(device_enum);
+    }
+
+    bool
+    wait_for_default_output(std::chrono::milliseconds timeout) override {
+      if (default_output_missing()) default_output_gate.wait_for(timeout);
+      return !default_output_missing();
+    }
+
     std::optional<sink_t>
     sink_info() override {
       sink_t sink;
 
       // Fill host sink name with the device_id of the current default audio device.
       {
-        auto device = default_device(device_enum);
+        auto device = default_device_quiet(device_enum);
         if (!device) {
           return std::nullopt;
         }
@@ -1821,7 +1829,11 @@ namespace platf::audio {
 
     policy_t policy;
     audio::device_enum_t device_enum;
-    audio_notification_t device_arrival { [this] { schedule_restore_retry(); } };
+    audio_default_wait::gate_t default_output_gate;
+    audio_notification_t device_arrival { [this] {
+      default_output_gate.signal();
+      schedule_restore_retry();
+    } };
     bool device_arrival_registered = false;
     std::string assigned_sink;
     std::optional<std::wstring> assigned_sink_device_id;
