@@ -216,6 +216,7 @@ set(PLATFORM_TARGET_FILES
         "${CMAKE_SOURCE_DIR}/src/platform/windows/vulkan_hdr_bridge_session.h"
         "${CMAKE_SOURCE_DIR}/src/platform/windows/vulkan_hdr_bridge_session.cpp"
         "${CMAKE_SOURCE_DIR}/src/platform/windows/audio.cpp"
+        "${CMAKE_SOURCE_DIR}/src/platform/windows/audio_devices.cpp"
         "${CMAKE_SOURCE_DIR}/src/platform/windows/mic_write.cpp"
         "${CMAKE_SOURCE_DIR}/src/platform/windows/display_device/color_profile.h"
         "${CMAKE_SOURCE_DIR}/src/platform/windows/display_device/color_profile.cpp"
@@ -260,6 +261,7 @@ list(PREPEND PLATFORM_LIBRARIES
         ole32
         PowrProf
         setupapi
+        cfgmgr32
         shlwapi
         synchronization.lib
         userenv

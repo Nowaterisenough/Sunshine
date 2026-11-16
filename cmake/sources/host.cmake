@@ -70,6 +70,7 @@ set(SUNSHINE_HOST_SOURCES
     src/video_colorspace.cpp src/video_colorspace.h
     src/input.cpp src/input.h
     src/input_activity.cpp src/input_activity.h
+    src/audio_sink_plan.cpp src/audio_sink_plan.h src/audio_devices.cpp src/audio_devices.h
     src/audio.cpp src/audio.h src/audio_default_wait.h src/audio_sink_switch.h
     src/mic_mixer.cpp src/mic_mixer.h
     src/process.cpp src/process.h

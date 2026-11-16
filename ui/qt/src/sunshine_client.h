@@ -19,6 +19,7 @@ class SunshineClient : public QObject {
     Q_PROPERTY(bool noticeIsError READ noticeIsError NOTIFY noticeChanged)
     Q_PROPERTY(int port READ port WRITE setPort NOTIFY stateChanged)
     Q_PROPERTY(QVariantMap config READ config NOTIFY configChanged)
+    Q_PROPERTY(QVariantList audioOutputs READ audioOutputs NOTIFY audioOutputsChanged)
     Q_PROPERTY(QVariantList apps READ apps NOTIFY appsChanged)
     Q_PROPERTY(QVariantList clients READ clients NOTIFY clientsChanged)
     Q_PROPERTY(QVariantList sessions READ sessions NOTIFY sessionsChanged)
@@ -35,6 +36,7 @@ public:
     bool noticeIsError() const { return m_noticeIsError; }
     int port() const { return m_port; }
     QVariantMap config() const;
+    QVariantList audioOutputs() const { return m_audioOutputs.toVariantList(); }
     QVariantList apps() const { return m_apps.toVariantList(); }
     QVariantList clients() const { return m_clients.toVariantList(); }
     QVariantList sessions() const { return m_sessions.toVariantList(); }
@@ -67,6 +69,7 @@ public:
 signals:
     void stateChanged();
     void configChanged();
+    void audioOutputsChanged();
     void appsChanged();
     void appListInvalidated();
     void clientsChanged();
@@ -92,7 +95,7 @@ private:
     QTimer m_poll;
     QJsonObject m_config;
     QJsonObject m_edits;
-    QJsonArray m_apps, m_clients, m_sessions;
+    QJsonArray m_audioOutputs, m_apps, m_clients, m_sessions;
     QString m_notice, m_logs, m_executable;
     int m_port = 47990;
     int m_generation = 0;

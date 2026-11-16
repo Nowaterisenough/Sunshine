@@ -22,6 +22,7 @@ extern "C" {
 #include "audio.h"
 #include "audio_default_wait.h"
 #include "audio_sink_switch.h"
+#include "audio_sink_plan.h"
 #include "config.h"
 #include "globals.h"
 #include "logging.h"
@@ -518,37 +519,70 @@ namespace audio {
     };
     int capture_channels = stream.channelCount;
     const std::uint8_t *capture_mapping = stream.mapping;
+    struct muted_route_t {
+      std::string *sink;
+      int channels;
+      const std::uint8_t *mapping;
+    };
+    std::optional<muted_route_t> muted_route;
+    bool muted_route_decided = false;
+    auto muted_route_for_stream = [&]() -> const std::optional<muted_route_t> & {
+      if (muted_route_decided || !ref->sink.null) return muted_route;
+      muted_route_decided = true;
+      auto &null = *ref->sink.null;
+      auto sink_for = [&null](int channels) -> std::string * {
+        switch (channels) {
+          case 2:
+            return &null.stereo;
+          case 6:
+            return &null.surround51;
+          case 8:
+            return &null.surround71;
+          case 12:
+            return &null.surround714;
+          default:
+            return nullptr;
+        }
+      };
+      const int channels = audio_sink_plan::pick_layout(stream.channelCount, [&](int candidate) {
+        auto *name = sink_for(candidate);
+        return name && !name->empty() && control->is_sink_format_supported(*name);
+      });
+      auto *name = sink_for(channels);
+      if (!name || name->empty()) return muted_route;
+      const std::uint8_t *mapping = stream.mapping;
+      switch (channels) {
+        case 2:
+          mapping = platf::speaker::map_stereo;
+          break;
+        case 6:
+          mapping = platf::speaker::map_surround51;
+          break;
+        case 8:
+          mapping = platf::speaker::map_surround71;
+          break;
+        default:
+          break;
+      }
+      if (channels != stream.channelCount) {
+        BOOST_LOG(info) << "Virtual audio sink takes "sv << channels << " channels, capturing those for the "sv << stream.channelCount
+                        << "-channel stream with silent extra channels"sv;
+      }
+      muted_route = muted_route_t { name, channels, channels == stream.channelCount ? stream.mapping : mapping };
+      return muted_route;
+    };
+
     auto select_sink = [&](bool play_on_host) {
-      auto *sink = config::audio.sink.empty() ? &ref->sink.host : &config::audio.sink;
       capture_channels = stream.channelCount;
       capture_mapping = stream.mapping;
-      // Prefer the virtual sink if host playback is disabled or there's no other sink
-      if (ref->sink.null && (!play_on_host || sink->empty())) {
-        auto &null = *ref->sink.null;
-        switch (stream.channelCount) {
-          case 2:
-            sink = &null.stereo;
-            break;
-          case 6:
-            sink = &null.surround51;
-            break;
-          case 8:
-            sink = &null.surround71;
-            break;
-          case 12:
-            if (!null.surround714.empty()) {
-              sink = &null.surround714;
-              if (!null.surround71.empty() && !control->is_sink_format_supported(null.surround714)) {
-                BOOST_LOG(info) << "Virtual audio sink doesn't support 7.1.4, capturing 7.1 with silent height channels"sv;
-                sink = &null.surround71;
-                capture_channels = 8;
-                capture_mapping = platf::speaker::map_surround71;
-              }
-            }
-            break;
+      if (ref->sink.null && (!play_on_host || ref->sink.null_is_selected_device || ref->sink.host.empty())) {
+        if (const auto &route = muted_route_for_stream()) {
+          capture_channels = route->channels;
+          capture_mapping = route->mapping;
+          return *route->sink;
         }
       }
-      return *sink;
+      return config::audio.sink.empty() ? ref->sink.host : config::audio.sink;
     };
 
     const auto frame_size = config.packetDuration * stream.sampleRate / 1000;
@@ -632,7 +666,7 @@ namespace audio {
       }
 
       if (capture_channels != stream.channelCount) {
-        // 7.1 is the leading part of the 7.1.4 layout, the remaining channels stay zero
+        // Keep the channels that the endpoint supports and silence the rest.
         std::vector<float> widened(frame_size * stream.channelCount);
         for (int frame = 0; frame < frame_size; ++frame) {
           std::copy_n(&sample_buffer[frame * capture_channels], capture_channels, &widened[frame * stream.channelCount]);

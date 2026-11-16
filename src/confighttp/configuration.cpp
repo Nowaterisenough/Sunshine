@@ -5,6 +5,7 @@
 #define BOOST_BIND_GLOBAL_PLACEHOLDERS
 
 #include "configuration.h"
+#include "src/audio_devices.h"
 #include "src/config.h"
 #include "src/globals.h"
 #include "src/confighttp/auth.h"
@@ -68,6 +69,22 @@ namespace confighttp::configuration {
       }
       send_response(response, output);
     }
+    void
+    getAudioDevices(resp_https_t response, req_https_t request) {
+      if (!authenticate(response, request) || !require_localhost(response, request, "listing audio devices")) return;
+#ifdef _WIN32
+      std::vector<audio_devices::endpoint_t> endpoints;
+      if (!audio_devices::enumerate_endpoints(endpoints)) {
+        write_json_error(response, web::StatusCode::service_unavailable, "Audio devices unavailable");
+        return;
+      }
+      std::vector<audio_devices::driver_t> drivers;
+      send_response(response, audio_devices::to_json(endpoints, audio_devices::enumerate_vb_cable_drivers(drivers) ? &drivers : nullptr));
+#else
+      send_response(response, audio_devices::unsupported_json());
+#endif
+    }
+
     void
     getConfig(resp_https_t response, req_https_t request) {
       if (!authenticate(response, request)) return;
@@ -344,6 +361,7 @@ namespace confighttp::configuration {
 
   void
   register_routes(https_server_t &server) {
+    server.resource["^/api/audio/devices$"]["GET"] = getAudioDevices;
     server.resource["^/api/config$"]["GET"] = getConfig;
     server.resource["^/api/config$"]["POST"] = saveConfig;
     server.resource["^/api/gamepad/config$"]["GET"] = getGamepadConfig;

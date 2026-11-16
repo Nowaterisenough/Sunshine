@@ -139,6 +139,12 @@ void SunshineClient::refresh() {
             m_setupRequired = false;
             if (!dirty()) { m_config = obj; emit configChanged(); }
             loadApps(); loadClients(); refreshSessions();
+            if (obj.value("platform").toString() == "windows") {
+                request("GET", "/api/audio/devices", {}, [this](bool ready, const QJsonObject &devices, const QByteArray &) {
+                    m_audioOutputs = ready ? devices.value("render").toArray() : QJsonArray{};
+                    emit audioOutputsChanged();
+                }, true);
+            }
         }
         emit stateChanged();
     }, m_poll.isActive());

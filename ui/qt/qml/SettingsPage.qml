@@ -48,7 +48,8 @@ ColumnLayout {
                 ]
             }]),
             {title: qsTr("显示器"), detail: qsTr("留空自动选择；可填写主机显示设备 ID"), key: "output_name", fallback: "", type: "text"},
-            {title: qsTr("音频输出"), detail: qsTr("留空使用默认音频设备"), key: "audio_sink", fallback: "", type: "text"},
+            audioSetting("audio_sink", qsTr("音频输出"), qsTr("默认跟随系统播放设备")),
+            audioSetting("virtual_sink", qsTr("虚拟音频输出"), qsTr("关闭主机播放时优先使用此设备")),
             {title: qsTr("最大码率"), detail: qsTr("单位 Kbps；0 表示由客户端决定"), key: "max_bitrate", fallback: "0", type: "number", min: 0, max: 1000000},
             {title: qsTr("HEVC 支持"), detail: qsTr("客户端仍需具备对应的解码能力"), key: "hevc_mode", fallback: "0", type: "choice", choices: codecChoices()},
             {title: qsTr("AV1 支持"), detail: qsTr("需要兼容的主机编码器与客户端"), key: "av1_mode", fallback: "0", type: "choice", choices: codecChoices()},
@@ -71,6 +72,15 @@ ColumnLayout {
         ]
     ]
     function codecChoices() { return [{text: qsTr("自动"), value: "0"}, {text: qsTr("禁用"), value: "1"}, {text: qsTr("8-bit"), value: "2"}, {text: qsTr("8-bit + 10-bit HDR"), value: "3"}] }
+    function audioSetting(key, title, detail) {
+        const options = [{text: qsTr("自动"), value: ""}]
+        for (const d of (host.audioOutputs || [])) {
+            if (d.id && d.name && (d.state === "active" || current(key, "") === d.id))
+                options.push({text: d.name, value: d.id})
+        }
+        return {title: title, detail: detail, key: key, fallback: "",
+                type: options.length > 1 ? "choice" : "text", choices: options}
+    }
     function encoderChoices() {
         const platform = host.config.platform || ""
         let choices = [{text: qsTr("自动"), value: ""}]
