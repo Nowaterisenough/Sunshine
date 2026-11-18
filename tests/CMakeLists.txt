@@ -125,6 +125,12 @@ target_link_libraries(display_settings_restore_unit_tests PRIVATE gtest_main Boo
 set_target_properties(display_settings_restore_unit_tests PROPERTIES CXX_STANDARD 23)
 add_test(NAME display_settings_restore_unit_tests COMMAND display_settings_restore_unit_tests)
 
+add_executable(display_bounded_call_unit_tests ${CMAKE_SOURCE_DIR}/tests/unit/test_display_bounded_call.cpp)
+target_include_directories(display_bounded_call_unit_tests PRIVATE "${CMAKE_SOURCE_DIR}")
+target_link_libraries(display_bounded_call_unit_tests PRIVATE gtest_main sunshine_project_options sunshine_coverage)
+set_target_properties(display_bounded_call_unit_tests PROPERTIES CXX_STANDARD 23)
+add_test(NAME display_bounded_call_unit_tests COMMAND display_bounded_call_unit_tests)
+
 add_executable(vdd_mode_list_unit_tests ${CMAKE_SOURCE_DIR}/tests/unit/test_vdd_mode_list.cpp)
 target_include_directories(vdd_mode_list_unit_tests PRIVATE "${CMAKE_SOURCE_DIR}")
 target_link_libraries(vdd_mode_list_unit_tests PRIVATE gtest_main nlohmann_json::nlohmann_json
@@ -724,6 +730,7 @@ list(REMOVE_ITEM TEST_SOURCES ${CMAKE_SOURCE_DIR}/tests/unit/test_client_framera
 list(REMOVE_ITEM TEST_SOURCES ${CMAKE_SOURCE_DIR}/tests/unit/test_session_join_stage.cpp)
 list(REMOVE_ITEM TEST_SOURCES ${CMAKE_SOURCE_DIR}/tests/unit/test_broadcast_send.cpp)
 list(REMOVE_ITEM TEST_SOURCES ${CMAKE_SOURCE_DIR}/tests/unit/test_display_settings_restore.cpp)
+list(REMOVE_ITEM TEST_SOURCES ${CMAKE_SOURCE_DIR}/tests/unit/test_display_bounded_call.cpp)
 list(REMOVE_ITEM TEST_SOURCES ${CMAKE_SOURCE_DIR}/tests/unit/test_audio_sink_switch.cpp)
 list(REMOVE_ITEM TEST_SOURCES ${CMAKE_SOURCE_DIR}/tests/unit/test_hdr_calibration.cpp)
 list(REMOVE_ITEM TEST_SOURCES ${CMAKE_SOURCE_DIR}/tests/unit/test_authored_ir_extended.cpp)
