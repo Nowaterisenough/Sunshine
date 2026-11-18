@@ -178,7 +178,7 @@ Name: "vdd"; Description: "{cm:ComponentVDD} — {cm:ComponentVDDDesc}"; Types: 
 Name: "firewall"; Description: "{cm:ComponentFirewall} — {cm:ComponentFirewallDesc}"; Types: recommended full compact
 Name: "autostart"; Description: "{cm:ComponentAutostart} — {cm:ComponentAutostartDesc}"; Types: recommended full
 Name: "gamepad"; Description: "{cm:ComponentGamepad} — {cm:ComponentGamepadDesc}"; Types: recommended full
-Name: "vmouse"; Description: "{cm:ComponentVmouse} — {cm:ComponentVmouseDesc}"; Types: recommended full
+Name: "vmouse"; Description: "{cm:ComponentVmouse} — {cm:ComponentVmouseDesc}"; Types: recommended full; MinVersion: 10.0.22000
 Name: "tools"; Description: "{cm:ComponentTools} — {cm:ComponentToolsDesc}"; Types: recommended full
 
 [Tasks]
@@ -403,6 +403,26 @@ var
   // 0 = ready/not selected, 101 = failed, 3010 = reboot required.
   VDDResultCode: Integer;
 
+function InstallerMessageBox(const Text: String; const Typ: TMsgBoxType;
+  const Buttons, DefaultAnswer: Integer): Integer;
+var
+  Silent: Boolean;
+begin
+  // Authority: installer-inno-suppressible-msgbox-20261118 (Description),
+  // installer-inno-silent-state-20261118, installer-inno-uninstall-state-20261118
+  // and installer-inno-is-uninstaller-20261118 (Description).
+  // /SILENT alone does not suppress script dialogs. Never require a desktop
+  // response in either silent mode; otherwise keep the original interactive UI.
+  if IsUninstaller then
+    Silent := UninstallSilent
+  else
+    Silent := WizardSilent;
+  if Silent then
+    Result := DefaultAnswer
+  else
+    Result := SuppressibleMsgBox(Text, Typ, Buttons, DefaultAnswer);
+end;
+
 function VDDComponentSelected(): Boolean;
 begin
   Result := WizardIsComponentSelected('vdd');
@@ -457,7 +477,7 @@ begin
   begin
     Detail := CustomMessage('MsgVDDInstallFailed') + #13#10 + #13#10 +
               'Exit code: ' + IntToStr(ResultCode);
-    MsgBox(Detail, mbError, MB_OK);
+    InstallerMessageBox(Detail, mbError, MB_OK, IDOK);
   end;
 end;
 
@@ -789,7 +809,7 @@ begin
     ServiceVerifyFailed := True;
     Log('Service autostart verification failed');
     if not WizardSilent then
-      MsgBox(ExpandConstant(CustomMessage('MsgServiceInstallFailed')), mbError, MB_OK);
+      InstallerMessageBox(ExpandConstant(CustomMessage('MsgServiceInstallFailed')), mbError, MB_OK, IDOK);
   end;
 end;
 
@@ -805,7 +825,7 @@ begin
   begin
     ServiceVerifyFailed := True;
     if not WizardSilent then
-      MsgBox(ExpandConstant(CustomMessage('MsgServiceInstallFailed')) + #13#10 + IntToStr(ResultCode), mbError, MB_OK);
+      InstallerMessageBox(ExpandConstant(CustomMessage('MsgServiceInstallFailed')) + #13#10 + IntToStr(ResultCode), mbError, MB_OK, IDOK);
     Exit;
   end;
   ExpectedPath := ExpandConstant('{app}\tools\sunshinesvc.exe');
@@ -892,7 +912,7 @@ begin
   // no longer abort. The log line above carries the same information.
   // CustomMessage() returns the string verbatim, so {app} needs ExpandConstant.
   if not WizardSilent then
-    MsgBox(ExpandConstant(CustomMessage('MsgServiceInstallFailed')) + #13#10 + #13#10 + Detail, mbError, MB_OK);
+    InstallerMessageBox(ExpandConstant(CustomMessage('MsgServiceInstallFailed')) + #13#10 + #13#10 + Detail, mbError, MB_OK, IDOK);
 end;
 
 // Report a nonzero exit code when the service could not be verified. Inno
@@ -938,11 +958,11 @@ begin
   // metadata. Offer to clean it up rather than blocking the install entirely.
   if (UninstallExe = '') or (not FileExists(UninstallExe)) then
   begin
-    if MsgBox(CustomMessage('MsgOldNSISStaleRegistry'), mbConfirmation, MB_YESNO) = IDYES then
+    if InstallerMessageBox(CustomMessage('MsgOldNSISStaleRegistry'), mbConfirmation, MB_YESNO, IDNO) = IDYES then
     begin
       if not CleanupOldNSISRegistry() then
       begin
-        MsgBox(CustomMessage('MsgOldNSISCleanupFailed'), mbError, MB_OK);
+        InstallerMessageBox(CustomMessage('MsgOldNSISCleanupFailed'), mbError, MB_OK, IDOK);
         Result := False;
       end;
     end
@@ -953,7 +973,7 @@ begin
     Exit;
   end;
 
-  if MsgBox(CustomMessage('MsgOldNSISDetected'), mbConfirmation, MB_YESNO) <> IDYES then
+  if InstallerMessageBox(CustomMessage('MsgOldNSISDetected'), mbConfirmation, MB_YESNO, IDNO) <> IDYES then
   begin
     Result := False;
     Exit;
@@ -988,18 +1008,18 @@ begin
   if (InstallDir = '') or (not DirExists(InstallDir)) or
      (not FileExists(UninstallExe)) then
   begin
-    if MsgBox(CustomMessage('MsgOldNSISStaleRegistry'), mbConfirmation, MB_YESNO) = IDYES then
+    if InstallerMessageBox(CustomMessage('MsgOldNSISStaleRegistry'), mbConfirmation, MB_YESNO, IDNO) = IDYES then
     begin
       if not CleanupOldNSISRegistry() then
       begin
-        MsgBox(CustomMessage('MsgOldNSISCleanupFailed'), mbError, MB_OK);
+        InstallerMessageBox(CustomMessage('MsgOldNSISCleanupFailed'), mbError, MB_OK, IDOK);
         Result := False;
       end;
       Exit;
     end;
   end;
 
-  MsgBox(CustomMessage('MsgOldNSISFailed'), mbError, MB_OK);
+  InstallerMessageBox(CustomMessage('MsgOldNSISFailed'), mbError, MB_OK, IDOK);
   Result := False;
 end;
 
@@ -1161,7 +1181,7 @@ begin
     begin
       FinishUpdate(False);
       Log(CustomMessage('UpdateBlocked') + ' ' + Report);
-      if not WizardSilent then MsgBox(CustomMessage('UpdateBlocked') + #13#10 + Report, mbError, MB_OK);
+      if not WizardSilent then InstallerMessageBox(CustomMessage('UpdateBlocked') + #13#10 + Report, mbError, MB_OK, IDOK);
       Abort();
     end;
   end;
@@ -1191,7 +1211,7 @@ begin
   if CurUninstallStep = usUninstall then
   begin
     // Ask about virtual gamepad
-    if MsgBox(CustomMessage('MsgUninstallGamepad'), mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
+    if InstallerMessageBox(CustomMessage('MsgUninstallGamepad'), mbConfirmation, MB_YESNO or MB_DEFBUTTON2, IDNO) = IDYES then
     begin
       Exec(ExpandConstant('{app}\scripts\uninstall-gamepad.bat'), '', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
     end;
@@ -1204,12 +1224,7 @@ begin
     DeleteInstallDirRegistry();
 
     // Ask about data removal
-    if MsgBox(FmtMessage(CustomMessage('MsgUninstallData'), [ExpandConstant('{app}')]),
-      mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDNO then
-    begin
-      // User chose to keep data, do nothing
-    end
-    else
+    if InstallerMessageBox(FmtMessage(CustomMessage('MsgUninstallData'), [ExpandConstant('{app}')]), mbConfirmation, MB_YESNO or MB_DEFBUTTON2, IDNO) = IDYES then
     begin
       // Remove the installation directory
       DelTree(ExpandConstant('{app}'), True, True, True);
