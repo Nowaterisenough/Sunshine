@@ -76,6 +76,8 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "chinesesimplified"; MessagesFile: "@CMAKE_SOURCE_DIR@\cmake\packaging\ChineseSimplified.isl"
 
 [CustomMessages]
+english.UpdateBlocked=The existing installation is busy. Close applications using this folder and retry.
+chinesesimplified.UpdateBlocked=安装目录正在使用中。请关闭占用该目录的程序后重试。
 ; English custom messages
 english.ComponentApplication=Sunshine main application
 english.ComponentAssets=Required assets (shaders, web UI)
@@ -195,6 +197,7 @@ Type: files; Name: "{app}\vcruntime140*.dll"
 Type: files; Name: "{app}\concrt140.dll"
 
 [Files]
+Source: "{#MySourceDir}\scripts\update-quiesce.ps1"; Flags: dontcopy
 ; Main application
 Source: "{#MySourceDir}\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion; Components: application
 Source: "{#MySourceDir}\zlib1.dll"; DestDir: "{app}"; Flags: ignoreversion; Components: application
@@ -390,6 +393,8 @@ var
   BrandSubtitle: TNewStaticText;
   AccentBar: TBevel;
   ExistingInnoInstall: Boolean;
+  UpdateAppDir: String;
+  PostInstallReached, UpdateScriptExtracted, ServiceStoppedForUpdate: Boolean;
   // Set when VerifyServiceInstalled() could not confirm the SunshineService
   // registration. Surfaced through GetCustomSetupExitCode() so unattended
   // callers still see a failure — the GUI updater runs us with /VERYSILENT
@@ -998,27 +1003,171 @@ begin
   Result := False;
 end;
 
-// Stop services and processes before installation to avoid locked files
-function PrepareToInstall(var NeedsRestart: Boolean): String;
+function PreparedDir(): String;
+begin
+  if UpdateAppDir <> '' then
+    Result := UpdateAppDir
+  else
+    Result := ExpandConstant('{app}');
+end;
+
+function ParkedImage(const Relative: String): String;
+begin
+  Result := PreparedDir() + '\' + Relative + '.parked';
+end;
+
+function LiveImage(const Relative: String): String;
+begin
+  Result := PreparedDir() + '\' + Relative;
+end;
+
+// At the start of a run: a run that was killed after parking left the old program under the other
+// name. Put it back when the real name is empty, drop it when a program is there again.
+procedure RecoverParkedImage(const Relative: String);
+begin
+  if not FileExists(ParkedImage(Relative)) then
+    Exit;
+  if FileExists(LiveImage(Relative)) then
+    DeleteFile(ParkedImage(Relative))
+  else if RenameFile(ParkedImage(Relative), LiveImage(Relative)) then
+    Log('Restored ' + Relative + ' left aside by an earlier update.')
+  else
+    Log('Could not restore ' + Relative + ' left aside by an earlier update.');
+end;
+
+procedure RecoverParkedImages();
+begin
+  RecoverParkedImage('sunshine.exe');
+  RecoverParkedImage('tools\sunshinesvc.exe');
+  RecoverParkedImage('assets\gui\sunshine-gui.exe');
+end;
+
+// At the end of a run (and when an update is refused): keep the new program and delete the old
+// one, or put the old one back in place of whatever the failed run left.
+procedure SettleParkedImage(const Relative: String; const Installed: Boolean);
+begin
+  if not FileExists(ParkedImage(Relative)) then
+    Exit;
+  if Installed and FileExists(LiveImage(Relative)) then
+    DeleteFile(ParkedImage(Relative))
+  else
+  begin
+    if FileExists(LiveImage(Relative)) then
+      DeleteFile(LiveImage(Relative));
+    if RenameFile(ParkedImage(Relative), LiveImage(Relative)) then
+      Log('The update did not finish; ' + Relative + ' was put back.')
+    else
+      Log('The update did not finish and ' + Relative + ' could not be put back.');
+  end;
+end;
+
+procedure SettleParkedImages(const Installed: Boolean);
+begin
+  SettleParkedImage('sunshine.exe', Installed);
+  SettleParkedImage('tools\sunshinesvc.exe', Installed);
+  SettleParkedImage('assets\gui\sunshine-gui.exe', Installed);
+end;
+
+procedure RestartStoppedService();
 var
   ResultCode: Integer;
 begin
+  if not ServiceStoppedForUpdate then
+    Exit;
+  ServiceStoppedForUpdate := False;
+  if Exec(ExpandConstant('{sys}\net.exe'), 'start SunshineService', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) and (ResultCode = 0) then
+    Log('The update did not finish; SunshineService was started again.')
+  else
+    Log('The update did not finish and SunshineService could not be started again (code ' + IntToStr(ResultCode) + ').');
+end;
+
+function RunUpdateQuiesce(const VerifyOnly: Boolean; var Report: String): Integer;
+var
+  Script, ReportFile, Params: String;
+  ResultCode: Integer;
+  Lines: TArrayOfString;
+  I: Integer;
+begin
+  Result := -1;
+  Report := '';
+  if not UpdateScriptExtracted then
+  begin
+    ExtractTemporaryFile('update-quiesce.ps1');
+    UpdateScriptExtracted := True;
+  end;
+  Script := ExpandConstant('{tmp}\update-quiesce.ps1');
+  ReportFile := ExpandConstant('{tmp}\update-quiesce-report.txt');
+  DeleteFile(ReportFile);
+  Params := '-NoProfile -ExecutionPolicy Bypass -File "' + Script + '" -Root "' + PreparedDir() +
+    '" -Report "' + ReportFile + '" -Park';
+  if VerifyOnly then
+    Params := Params + ' -VerifyOnly';
+  if not Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'), Params, '', SW_HIDE,
+    ewWaitUntilTerminated, ResultCode) then
+  begin
+    Log('The update preparation script could not be started: ' + SysErrorMessage(ResultCode));
+    Exit;
+  end;
+  Result := ResultCode;
+  if LoadStringsFromFile(ReportFile, Lines) then
+    for I := 0 to GetArrayLength(Lines) - 1 do
+    begin
+      Log('update-quiesce: ' + Lines[I]);
+      if Report <> '' then
+        Report := Report + #13#10;
+      Report := Report + Lines[I];
+      // the service was running when this script came, or the Control Panel's updater had stopped it
+      if (Pos('service: stopping', Lines[I]) = 1) or (Pos('updater: ended', Lines[I]) = 1) then
+        ServiceStoppedForUpdate := True;
+    end;
+end;
+
+procedure FinishUpdate(const Installed: Boolean);
+begin
+  if UpdateAppDir = '' then Exit;
+  SettleParkedImages(Installed);
+  if not Installed then RestartStoppedService();
+  UpdateAppDir := '';
+end;
+
+procedure DeinitializeSetup();
+begin
+  FinishUpdate(PostInstallReached);
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  Report: String;
+begin
   Result := '';
-  // Stop the Sunshine service
-  Exec(ExpandConstant('{sys}\net.exe'), 'stop SunshineService', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-  // Kill any running processes
-  Exec(ExpandConstant('{sys}\taskkill.exe'), '/f /im sunshine.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-  Exec(ExpandConstant('{sys}\taskkill.exe'), '/f /im sunshine-gui.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-  Exec(ExpandConstant('{sys}\taskkill.exe'), '/f /im sunshinesvc.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-  // Small delay to allow processes to release files
-  Sleep(1000);
+  FinishUpdate(False);
+  UpdateAppDir := ExpandConstant('{app}');
+  RecoverParkedImages();
+  if RunUpdateQuiesce(False, Report) <> 0 then
+  begin
+    Result := CustomMessage('UpdateBlocked') + #13#10 + Report;
+    FinishUpdate(False);
+  end;
 end;
 
 // Clean up portable scripts during install
 procedure CurStepChanged(CurStep: TSetupStep);
+var
+  Report: String;
 begin
+  if (CurStep = ssInstall) and (UpdateAppDir <> '') then
+  begin
+    if RunUpdateQuiesce(True, Report) <> 0 then
+    begin
+      FinishUpdate(False);
+      Log(CustomMessage('UpdateBlocked') + ' ' + Report);
+      if not WizardSilent then MsgBox(CustomMessage('UpdateBlocked') + #13#10 + Report, mbError, MB_OK);
+      Abort();
+    end;
+  end;
   if CurStep = ssPostInstall then
   begin
+    PostInstallReached := True;
     // Upgrade older VDDs and make driver readiness a hard gate before the
     // Sunshine service is allowed to start. A bound-but-not-ready device is
     // kept for Windows to finish during the requested reboot.
