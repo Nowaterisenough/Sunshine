@@ -54,7 +54,7 @@ set(SUNSHINE_HOST_SOURCES
     src/launch_session_manager.cpp src/launch_session_manager.h
     src/confighttp.cpp src/confighttp.h
     src/widget_http.cpp src/widget_http.h
-    src/rtsp.cpp src/rtsp.h
+    src/rtsp.cpp src/rtsp.h src/rtsp_limits.h
     src/stream.cpp src/stream.h
     src/clipboard_bridge.cpp src/clipboard_bridge.h
     src/cursor_channel.cpp src/cursor_channel.h
