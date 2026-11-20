@@ -89,6 +89,18 @@ target_link_libraries(config_overrides_unit_tests PRIVATE gtest_main sunshine_pr
 set_target_properties(config_overrides_unit_tests PROPERTIES CXX_STANDARD 23)
 add_test(NAME config_overrides_unit_tests COMMAND config_overrides_unit_tests)
 
+add_executable(client_framerate_unit_tests ${CMAKE_SOURCE_DIR}/tests/unit/test_client_framerate.cpp)
+target_include_directories(client_framerate_unit_tests PRIVATE "${CMAKE_SOURCE_DIR}")
+target_link_libraries(client_framerate_unit_tests PRIVATE gtest_main sunshine_project_options sunshine_coverage)
+set_target_properties(client_framerate_unit_tests PROPERTIES CXX_STANDARD 23)
+add_test(NAME client_framerate_unit_tests COMMAND client_framerate_unit_tests)
+
+add_executable(session_join_stage_unit_tests ${CMAKE_SOURCE_DIR}/tests/unit/test_session_join_stage.cpp)
+target_include_directories(session_join_stage_unit_tests PRIVATE "${CMAKE_SOURCE_DIR}")
+target_link_libraries(session_join_stage_unit_tests PRIVATE gtest_main sunshine_project_options sunshine_coverage)
+set_target_properties(session_join_stage_unit_tests PROPERTIES CXX_STANDARD 23)
+add_test(NAME session_join_stage_unit_tests COMMAND session_join_stage_unit_tests)
+
 add_executable(display_scale_steps_unit_tests ${CMAKE_SOURCE_DIR}/tests/unit/test_display_scale_steps.cpp)
 target_include_directories(display_scale_steps_unit_tests PRIVATE "${CMAKE_SOURCE_DIR}")
 target_link_libraries(display_scale_steps_unit_tests PRIVATE gtest_main sunshine_project_options sunshine_coverage)
@@ -699,6 +711,8 @@ file(GLOB_RECURSE TEST_SOURCES CONFIGURE_DEPENDS
 # Standalone diagnostic programs under tests/tools have their own targets and
 # must not be linked into the aggregate GoogleTest executable.
 list(FILTER TEST_SOURCES EXCLUDE REGEX "/tests/tools/")
+list(REMOVE_ITEM TEST_SOURCES ${CMAKE_SOURCE_DIR}/tests/unit/test_client_framerate.cpp)
+list(REMOVE_ITEM TEST_SOURCES ${CMAKE_SOURCE_DIR}/tests/unit/test_session_join_stage.cpp)
 list(REMOVE_ITEM TEST_SOURCES ${CMAKE_SOURCE_DIR}/tests/unit/test_display_settings_restore.cpp)
 list(REMOVE_ITEM TEST_SOURCES ${CMAKE_SOURCE_DIR}/tests/unit/test_audio_sink_switch.cpp)
 list(REMOVE_ITEM TEST_SOURCES ${CMAKE_SOURCE_DIR}/tests/unit/test_hdr_calibration.cpp)
