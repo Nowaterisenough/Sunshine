@@ -101,6 +101,15 @@ target_link_libraries(session_join_stage_unit_tests PRIVATE gtest_main sunshine_
 set_target_properties(session_join_stage_unit_tests PROPERTIES CXX_STANDARD 23)
 add_test(NAME session_join_stage_unit_tests COMMAND session_join_stage_unit_tests)
 
+add_executable(broadcast_send_unit_tests ${CMAKE_SOURCE_DIR}/tests/unit/test_broadcast_send.cpp)
+target_include_directories(broadcast_send_unit_tests PRIVATE "${CMAKE_SOURCE_DIR}")
+target_link_libraries(broadcast_send_unit_tests PRIVATE gtest_main Boost::asio sunshine_project_options sunshine_coverage)
+set_target_properties(broadcast_send_unit_tests PROPERTIES CXX_STANDARD 23)
+if (WIN32)
+    target_link_libraries(broadcast_send_unit_tests PRIVATE ws2_32)
+endif ()
+add_test(NAME broadcast_send_unit_tests COMMAND broadcast_send_unit_tests)
+
 add_executable(display_scale_steps_unit_tests ${CMAKE_SOURCE_DIR}/tests/unit/test_display_scale_steps.cpp)
 target_include_directories(display_scale_steps_unit_tests PRIVATE "${CMAKE_SOURCE_DIR}")
 target_link_libraries(display_scale_steps_unit_tests PRIVATE gtest_main sunshine_project_options sunshine_coverage)
@@ -713,6 +722,7 @@ file(GLOB_RECURSE TEST_SOURCES CONFIGURE_DEPENDS
 list(FILTER TEST_SOURCES EXCLUDE REGEX "/tests/tools/")
 list(REMOVE_ITEM TEST_SOURCES ${CMAKE_SOURCE_DIR}/tests/unit/test_client_framerate.cpp)
 list(REMOVE_ITEM TEST_SOURCES ${CMAKE_SOURCE_DIR}/tests/unit/test_session_join_stage.cpp)
+list(REMOVE_ITEM TEST_SOURCES ${CMAKE_SOURCE_DIR}/tests/unit/test_broadcast_send.cpp)
 list(REMOVE_ITEM TEST_SOURCES ${CMAKE_SOURCE_DIR}/tests/unit/test_display_settings_restore.cpp)
 list(REMOVE_ITEM TEST_SOURCES ${CMAKE_SOURCE_DIR}/tests/unit/test_audio_sink_switch.cpp)
 list(REMOVE_ITEM TEST_SOURCES ${CMAKE_SOURCE_DIR}/tests/unit/test_hdr_calibration.cpp)

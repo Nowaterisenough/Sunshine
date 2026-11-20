@@ -56,6 +56,7 @@ extern "C" {
 
 #include "client_fingerprint.h"
 #include "config.h"
+#include "streaming/broadcast_send.h"
 #include "streaming/fec.h"
 #include "streaming/session_join_stage.h"
 #include "display_device/display_device.h"
@@ -470,6 +471,11 @@ namespace stream {
       return !(bool) _host;
     }
 
+    void
+    close() {
+      _host.reset();
+    }
+
     // Get session associated with address.
     // If none are found, try to find a session not yet claimed. (It will be marked by a port of value 0
     // If none of those are found, return nullptr
@@ -598,7 +604,7 @@ namespace stream {
     boost::atomic<bool> mic_playout_reset_pending { false };
   };
 
-  struct session_t {
+  struct session_t: std::enable_shared_from_this<session_t> {
     config_t config;
 
     safe::mail_t mail;
@@ -716,6 +722,7 @@ namespace stream {
     } control;
 
     std::uint32_t launch_session_id;
+    std::uint64_t broadcast_session_id = 0;
     std::shared_ptr<void> nvidia_vsync_lease;
     std::shared_ptr<std::atomic_bool> display_request_alive;
 
@@ -747,6 +754,8 @@ namespace stream {
                     << ", probe_sequence_gaps=" << stats.probe_sequence_gaps
                     << ", port_changes=" << stats.port_changes;
   }
+
+  streaming::live_broadcast_sessions_t<session_t> live_sessions;
 
   namespace session {
     // 高位表示显示设备正在重配置，低 31 位记录已登记的视频会话数。
@@ -3380,8 +3389,13 @@ namespace stream {
     auto broadcast_shutdown_event = mail::man->event<bool>(mail::broadcast_shutdown);
     auto &io = ctx.io_context;
 
-    std::array<udp::endpoint, 2> peers;
-    std::array<std::array<char, 2048>, 2> buffers;
+    // BOOST-ASIO-ASYNC-RECV-192 (Parameters) and BOOST-ASIO-IO-CONTEXT-DTOR-192 (Remarks):
+    // each queued handler owns the storage that Asio may still use after io.run() stops.
+    struct receive_buffer_t {
+      udp::endpoint peer;
+      std::array<char, 2048> bytes;
+    };
+    auto receive_buffers = std::make_shared<std::array<receive_buffer_t, 2>>();
     std::array<std::function<void(const boost::system::error_code, size_t)>, 2> recv_funcs;
 
     // 统一处理PING包逻辑
@@ -3477,8 +3491,8 @@ namespace stream {
 
     // 初始化接收函数
     auto init_recv_func = [&](auto &sock, size_t buf_idx, auto &session_map, auto &refresh_map, std::string_view type_str) {
-      recv_funcs[buf_idx] = [&, buf_idx, type_str](const boost::system::error_code &ec, size_t bytes) {
-        auto &peer = peers[buf_idx];
+      recv_funcs[buf_idx] = [&, receive_buffers, buf_idx, type_str](const boost::system::error_code &ec, size_t bytes) {
+        auto &[peer, buffer] = (*receive_buffers)[buf_idx];
 
         // 广播关闭时，已关闭的套接字不能再次挂接接收；其他终止错误说明共享接收链已经失效。
         if (is_terminal_udp_receive_error(ec)) {
@@ -3508,7 +3522,7 @@ namespace stream {
           }
 
           try {
-            sock.async_receive_from(asio::buffer(buffers[buf_idx]), peer, 0, recv_funcs[buf_idx]);
+            sock.async_receive_from(asio::buffer(buffer), peer, 0, recv_funcs[buf_idx]);
           }
           catch (const std::exception &e) {
             if (!broadcast_shutdown_event->peek()) {
@@ -3539,7 +3553,7 @@ namespace stream {
           // 即使是空包，也继续接收
         }
         else {
-          handle_ping(session_map, refresh_map, sock, peer, buffers[buf_idx], bytes, type_str);
+          handle_ping(session_map, refresh_map, sock, peer, buffer, bytes, type_str);
         }
       };
     };
@@ -3548,8 +3562,10 @@ namespace stream {
       init_recv_func(video_sock, 0, peer_to_video_session, video_refresh, "VIDEO");
       init_recv_func(audio_sock, 1, peer_to_audio_session, audio_refresh, "AUDIO");
 
-      video_sock.async_receive_from(asio::buffer(buffers[0]), peers[0], 0, recv_funcs[0]);
-      audio_sock.async_receive_from(asio::buffer(buffers[1]), peers[1], 0, recv_funcs[1]);
+      auto &[video_peer, video_buffer] = (*receive_buffers)[0];
+      auto &[audio_peer, audio_buffer] = (*receive_buffers)[1];
+      video_sock.async_receive_from(asio::buffer(video_buffer), video_peer, 0, recv_funcs[0]);
+      audio_sock.async_receive_from(asio::buffer(audio_buffer), audio_peer, 0, recv_funcs[1]);
 
       io.run();
       if (!broadcast_shutdown_event->peek()) {
@@ -3595,7 +3611,8 @@ namespace stream {
 
       frame_network_latency_logger.first_point_now();
 
-      auto session = (session_t *) packet->channel_data;
+      auto session = live_sessions.snapshot(packet->channel_data);
+      if (!session || session->lifecycle.state() != session::state_e::RUNNING) continue;
       session->last_video_activity_ms.store(steady_now_ms(), std::memory_order_relaxed);
       auto lowseq = session->video.lowseq;
       auto endpoint_refresh = session->video.endpoint_refresh.load(std::memory_order_acquire);
@@ -3622,6 +3639,10 @@ namespace stream {
           BOOST_LOG(info) << "endpoint_auto_refresh: video destination updated for session " << session->launch_session_id;
         }
       }
+
+      auto peer_address = session->video.peer.address();
+      const auto peer_port = session->video.peer.port();
+      const auto source_address = media_source_address(session->refresh_rtsp_peer, peer_address, session->localAddress);
 
       std::string_view payload { (char *) packet->data(), packet->data_size() };
       std::vector<uint8_t> payload_with_replacements;
@@ -3833,8 +3854,6 @@ namespace stream {
             session->video.cipher ? sizeof(video_packet_enc_prefix_t) : 0);
           frame_fec_latency_logger.second_point_now_and_log();
 
-          auto peer_address = session->video.peer.address();
-          const auto source_address = media_source_address(session->refresh_rtsp_peer, peer_address, session->localAddress);
           auto batch_info = platf::batched_send_info_t {
             shards.headers.begin(),
             shards.prefixsize,
@@ -3844,7 +3863,7 @@ namespace stream {
             0,
             (uintptr_t) sock.native_handle(),
             peer_address,
-            session->video.peer.port(),
+            peer_port,
             source_address,
           };
 
@@ -3912,25 +3931,9 @@ namespace stream {
               batch_info.block_count = current_batch_size;
 
               frame_send_batch_latency_logger.first_point_now();
-              // Use a batched send if it's supported on this platform
-              if (!platf::send_batch(batch_info)) {
-                // Batched send is not available, so send each packet individually
-                BOOST_LOG(verbose) << "Falling back to unbatched send"sv;
-                for (auto y = 0; y < current_batch_size; y++) {
-                  auto send_info = platf::send_info_t {
-                    shards.prefix(next_shard_to_send + y),
-                    shards.prefixsize,
-                    shards.data(next_shard_to_send + y),
-                    shards.blocksize,
-                    (uintptr_t) sock.native_handle(),
-                    peer_address,
-                    session->video.peer.port(),
-                    source_address,
-                  };
-
-                  platf::send(send_info);
-                }
-              }
+              streaming::submit_video_batch(batch_info, [&] {
+                return session->lifecycle.state() == session::state_e::RUNNING;
+              }, platf::send_batch, platf::send);
               frame_send_batch_latency_logger.second_point_now_and_log();
 
               ratecontrol_group_packets_sent += current_batch_size;
@@ -3997,7 +4000,8 @@ namespace stream {
       }
 
       TUPLE_2D_REF(channel_data, packet_data, *packet);
-      auto session = (session_t *) channel_data;
+      auto session = live_sessions.snapshot(channel_data);
+      if (!session || session->lifecycle.state() != session::state_e::RUNNING) continue;
       session->last_audio_activity_ms.store(steady_now_ms(), std::memory_order_relaxed);
       auto endpoint_refresh = session->audio.endpoint_refresh.load(std::memory_order_acquire);
       if (endpoint_refresh) {
@@ -4023,6 +4027,10 @@ namespace stream {
           BOOST_LOG(info) << "endpoint_auto_refresh: audio destination updated for session " << session->launch_session_id;
         }
       }
+
+      auto peer_address = session->audio.peer.address();
+      const auto peer_port = session->audio.peer.port();
+      const auto source_address = media_source_address(session->refresh_rtsp_peer, peer_address, session->localAddress);
 
       auto sequenceNumber = session->audio.sequenceNumber;
       auto timestamp = session->audio.timestamp;
@@ -4082,8 +4090,11 @@ namespace stream {
       session->audio.sequenceNumber++;
       session->audio.timestamp += session->config.audio.packetDuration;
 
-      auto peer_address = session->audio.peer.address();
-      const auto source_address = media_source_address(session->refresh_rtsp_peer, peer_address, session->localAddress);
+      const bool is_mat = audio::is_mat_codec(session->config.audio.codec);
+      const auto send_audio = [&](platf::send_info_t &info) {
+        const bool sent = peer_port != 0 && session->lifecycle.state() == session::state_e::RUNNING && platf::send(info);
+        if (!sent && !info.would_block && is_mat) session->audio.mat_send_failed.store(true);
+      };
       try {
         auto send_info = platf::send_info_t {
           (const char *) &audio_packet,
@@ -4092,11 +4103,10 @@ namespace stream {
           (size_t) bytes,
           (uintptr_t) sock.native_handle(),
           peer_address,
-          session->audio.peer.port(),
+          peer_port,
           source_address,
         };
-        const bool audio_sent = platf::send(send_info);
-        if (!audio_sent && audio::is_mat_codec(session->config.audio.codec)) session->audio.mat_send_failed.store(true);
+        send_audio(send_info);
 
         auto &fec_packet = session->audio.fec_packet;
         // initialize the FEC header at the beginning of the FEC block
@@ -4120,11 +4130,10 @@ namespace stream {
               (size_t) bytes,
               (uintptr_t) sock.native_handle(),
               peer_address,
-              session->audio.peer.port(),
+              peer_port,
               source_address,
             };
-            const bool parity_sent = platf::send(send_info);
-            if (!parity_sent && audio::is_mat_codec(session->config.audio.codec)) session->audio.mat_send_failed.store(true);
+            send_audio(send_info);
             BOOST_LOG(verbose) << "Audio FEC ["sv << (sequenceNumber & ~(RTPA_DATA_SHARDS - 1)) << ' ' << x << "] ::  send..."sv;
           }
         }
@@ -4134,7 +4143,7 @@ namespace stream {
         if (audio::is_mat_codec(session->config.audio.codec)) session->audio.mat_send_failed.store(true);
         std::this_thread::sleep_for(100ms);
       }
-      if (audio::is_mat_codec(session->config.audio.codec)) session->audio.mat_sent.fetch_add(1, std::memory_order_release);
+      if (is_mat) session->audio.mat_sent.fetch_add(1, std::memory_order_release);
     }
 
     shutdown_event->raise(true);
@@ -4198,6 +4207,20 @@ namespace stream {
       return -1;
     }
 
+#ifdef _WIN32
+    // BOOST-ASIO-NATIVE-NONBLOCKING-192 (Parameters): set the mode for direct WSASendMsg
+    // calls without changing asynchronous ping handling. Fail startup if either socket cannot be set.
+    ctx.video_sock.native_non_blocking(true, ec);
+    if (!ec) ctx.audio_sock.native_non_blocking(true, ec);
+    if (ec) {
+      BOOST_LOG(error) << "Could not configure nonblocking media sockets: " << ec.message();
+      ctx.video_sock.close(ec);
+      ctx.audio_sock.close(ec);
+      ctx.control_server.close();
+      return -1;
+    }
+#endif
+
     ctx.message_queue_queue = std::make_shared<message_queue_queue_t::element_type>(30);
 
     ctx.video_thread = std::thread { videoBroadcastThread, std::ref(ctx.video_sock) };
@@ -4227,8 +4250,10 @@ namespace stream {
     ctx.io_context.stop();
     ctx.mic_io_context.stop();
 
+#ifndef _WIN32
     ctx.video_sock.close();
     ctx.audio_sock.close();
+#endif
 
     if (disable_mic_socket(ctx)) {
       BOOST_LOG(debug) << "Microphone socket closed and encryption context securely cleared";
@@ -4243,6 +4268,11 @@ namespace stream {
     ctx.video_thread.join();
     BOOST_LOG(debug) << "Waiting for main audio thread to end..."sv;
     ctx.audio_thread.join();
+#ifdef _WIN32
+    // MS-CLOSESOCKET-20261120 (Remarks): close only after Winsock users exit.
+    ctx.video_sock.close();
+    ctx.audio_sock.close();
+#endif
     BOOST_LOG(debug) << "Waiting for main control thread to end..."sv;
     ctx.control_thread.join();
     BOOST_LOG(debug) << "Waiting for microphone thread to end..."sv;
@@ -4379,7 +4409,7 @@ namespace stream {
     BOOST_LOG(debug) << "stream.cpp: session->config.monitor.display_name = [" << (session->config.monitor.display_name.empty() ? "<empty>" : session->config.monitor.display_name) << "]";
     auto video_config = session->config.monitor;
     video_config.perf_session_id = session->launch_session_id;
-    video::capture(session->mail, video_config, session, session->video.dynamic_param_change_events,
+    video::capture(session->mail, video_config, session->broadcast_session_id, session->video.dynamic_param_change_events,
       session->config.packetsize);
   }
 
@@ -4438,7 +4468,7 @@ namespace stream {
           if (submitted >= 4) acknowledged(submitted - 3);
           audio::buffer_t packet(n);
           std::memcpy(packet.begin(), data, n);
-          spatial_audio::require(packets->try_raise(session, std::move(packet)), "Live MAT send queue full/stopped");
+          spatial_audio::require(packets->try_raise(session->broadcast_session_id, std::move(packet)), "Live MAT send queue full/stopped");
           ++submitted;
         };
         const auto wait = [&](std::chrono::nanoseconds delay) {
@@ -4457,7 +4487,7 @@ namespace stream {
       return;
     }
     BOOST_LOG(debug) << "Start capturing Audio"sv;
-    audio::capture(session->mail, session->config.audio, session);
+    audio::capture(session->mail, session->config.audio, session->broadcast_session_id);
   }
 
   namespace session {
@@ -4675,6 +4705,8 @@ namespace stream {
         BOOST_LOG(debug) << "Waiting for audio to end..."sv;
         enter(streaming::join_stage_e::audio_thread);
         session.audioThread.join();
+        enter(streaming::join_stage_e::live_session);
+        live_sessions.remove(session.broadcast_session_id);
       }
       else {
         BOOST_LOG(debug) << "Control-only session: skipping video/audio thread join"sv;
@@ -4809,6 +4841,10 @@ namespace stream {
       BOOST_LOG(debug) << "Session ended [session_id="sv << session.launch_session_id
                        << ", client_uuid="sv << session.client_cert_uuid
                        << ", reason="sv << stop_reason_name(lifecycle.stop_reason) << ']';
+      // A media snapshot can outlive join(). Release the context here so the
+      // last snapshot can never destroy the broadcaster on its own thread.
+      enter(streaming::join_stage_e::live_session);
+      session.broadcast_ref.release();
     }
 
     int
@@ -4877,6 +4913,7 @@ namespace stream {
 
       // 仅控制流会话不启动视频/音频线程
       if (!session.control_only) {
+        session.broadcast_session_id = live_sessions.add(session.shared_from_this());
         session.audioThread = std::thread { audioThread, &session };
         session.videoThread = std::thread { videoThread, &session };
       }
