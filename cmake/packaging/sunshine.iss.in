@@ -263,6 +263,7 @@ Source: "{#MySourceDir}\scripts\autostart-service.bat"; DestDir: "{app}\scripts"
 ; Always copy so users can run them manually as admin if they unchecked firewall.
 Source: "{#MySourceDir}\scripts\add-firewall-rule.bat"; DestDir: "{app}\scripts"; Flags: ignoreversion
 Source: "{#MySourceDir}\scripts\delete-firewall-rule.bat"; DestDir: "{app}\scripts"; Flags: ignoreversion
+Source: "{#MySourceDir}\scripts\firewall-rules.ps1"; DestDir: "{app}\scripts"; Flags: ignoreversion
 
 ; Virtual Display Driver scripts & files
 Source: "{#MySourceDir}\scripts\install-vdd.bat"; DestDir: "{app}\scripts"; Flags: ignoreversion
@@ -285,6 +286,7 @@ Source: "{#MySourceDir}\scripts\vmouse\driver\*"; DestDir: "{app}\scripts\vmouse
 ; right-click + "Run as administrator" on install-vsink.bat to enable it.
 Source: "{#MySourceDir}\scripts\install-vsink.bat"; DestDir: "{app}\scripts"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "{#MySourceDir}\scripts\uninstall-vsink.bat"; DestDir: "{app}\scripts"; Flags: ignoreversion skipifsourcedoesntexist
+Source: "{#MySourceDir}\scripts\uninstall-vsink.ps1"; DestDir: "{app}\scripts"; Flags: ignoreversion skipifsourcedoesntexist
 
 ; Optional diagnostic tools
 Source: "{#MySourceDir}\tools\alkaidlab_pyrowave_probe.exe"; DestDir: "{app}\tools"; Flags: ignoreversion; Components: application
@@ -312,14 +314,14 @@ Root: HKLM64; Subkey: "SOFTWARE\AlkaidLab\Sunshine"; ValueType: string; ValueNam
 [Run]
 ; Post-install: drop explicit ACEs (inherit from parent) + clear READONLY
 ; attribute on files & dirs. The latter is what fixes the rare "Sunshine
-Filename: "{cmd}"; Parameters: "/c icacls ""{app}"" /reset /T /C > ""{tmp}\sunshine-icacls-reset.log"" 2>&1 & attrib -R ""{app}\*.*"" /S /D > ""{tmp}\sunshine-attrib-clear.log"" 2>&1"; StatusMsg: "{cm:StatusResetPermissions}"; Flags: runhidden waituntilterminated; Check: ShouldRepairInstallPermissions
+Filename: "{cmd}"; Parameters: "/d /c """{sys}\icacls.exe"" ""{app}"" /reset /T /C > ""{tmp}\sunshine-icacls-reset.log"" 2>&1 & ""{sys}\attrib.exe"" -R ""{app}\*.*"" /S /D > ""{tmp}\sunshine-attrib-clear.log"" 2>&1"""; StatusMsg: "{cm:StatusResetPermissions}"; Flags: runhidden waituntilterminated; Check: ShouldRepairInstallPermissions
 Filename: "{app}\scripts\update-path.bat"; Parameters: "add"; StatusMsg: "{cm:StatusUpdatePath}"; Flags: runhidden waituntilterminated
 Filename: "{app}\scripts\migrate-config.bat"; StatusMsg: "{cm:StatusMigrateConfig}"; Flags: runhidden waituntilterminated
 Filename: "{app}\scripts\add-firewall-rule.bat"; StatusMsg: "{cm:StatusFirewall}"; Flags: runhidden waituntilterminated; Components: firewall
 Filename: "{app}\scripts\install-gamepad.bat"; StatusMsg: "{cm:StatusInstallGamepad}"; Flags: runhidden waituntilterminated; Components: gamepad
 Filename: "{app}\scripts\vmouse\install-vmouse.bat"; StatusMsg: "{cm:StatusInstallVmouse}"; Flags: runhidden waituntilterminated; Components: vmouse
-Filename: "{app}\scripts\install-service.bat"; Parameters: "{code:GetServiceInstallParameters}"; StatusMsg: "{cm:StatusInstallService}"; Flags: runhidden waituntilterminated; AfterInstall: VerifyServiceInstalled
-Filename: "{app}\scripts\autostart-service.bat"; StatusMsg: "{cm:StatusAutostart}"; Flags: runhidden waituntilterminated; Components: autostart; Check: ShouldConfigureServiceAutostart
+Filename: "{app}\scripts\install-service.bat"; Parameters: "{code:GetServiceInstallParameters}"; StatusMsg: "{cm:StatusInstallService}"; Flags: runhidden waituntilterminated; BeforeInstall: ClearServiceResult; AfterInstall: VerifyServiceInstalled
+Filename: "{app}\scripts\autostart-service.bat"; StatusMsg: "{cm:StatusAutostart}"; Flags: runhidden waituntilterminated; Components: autostart; Check: ShouldConfigureServiceAutostart; BeforeInstall: ClearAutostartResult; AfterInstall: VerifyServiceAutostart
 
 ; Finish page actions - user selectable
 Filename: "{cm:DocumentationURL}"; Description: "{cm:FinishOpenDocs}"; Flags: postinstall shellexec runasoriginaluser unchecked nowait skipifsilent
@@ -344,9 +346,9 @@ Filename: "{app}\assets\gui\{#MyAppGUIExeName}"; Parameters: "--remove-autostart
 ; Stop running processes first. We force-kill the service binary
 ; (sunshinesvc.exe) here as well, otherwise `sc stop` later may block waiting
 ; on its stop handler — which is the typical "uninstaller appears frozen" symptom.
-Filename: "taskkill"; Parameters: "/f /im sunshine-gui.exe"; Flags: runhidden; RunOnceId: "KillGUI"
-Filename: "taskkill"; Parameters: "/f /im sunshine.exe"; Flags: runhidden; RunOnceId: "KillSunshine"
-Filename: "taskkill"; Parameters: "/f /im sunshinesvc.exe"; Flags: runhidden; RunOnceId: "KillSunshineSvc"
+Filename: "{sys}\taskkill.exe"; Parameters: "/f /im sunshine-gui.exe"; Flags: runhidden; RunOnceId: "KillGUI"
+Filename: "{sys}\taskkill.exe"; Parameters: "/f /im sunshine.exe"; Flags: runhidden; RunOnceId: "KillSunshine"
+Filename: "{sys}\taskkill.exe"; Parameters: "/f /im sunshinesvc.exe"; Flags: runhidden; RunOnceId: "KillSunshineSvc"
 ; Remove system components
 Filename: "{app}\scripts\delete-firewall-rule.bat"; Flags: runhidden waituntilterminated; RunOnceId: "DelFirewall"
 Filename: "{app}\scripts\uninstall-service.bat"; Flags: runhidden waituntilterminated; RunOnceId: "UninstallService"
@@ -735,8 +737,8 @@ begin
   // ACL. Only legacy installs with malformed/non-canonical ACLs take the slow
   // recursive reset path.
   VerifyLog := ExpandConstant('{tmp}\sunshine-icacls-verify.log');
-  Params := '/c icacls "' + ExpandConstant('{app}') +
-            '" /verify /T /C > "' + VerifyLog + '" 2>&1';
+  Params := '/d /c ""' + ExpandConstant('{sys}\icacls.exe') + '" "' + ExpandConstant('{app}') +
+            '" /verify /T /C > "' + VerifyLog + '" 2>&1"';
   ResultCode := -1;
   if not Exec(ExpandConstant('{cmd}'), Params, '', SW_HIDE,
               ewWaitUntilTerminated, ResultCode) then
@@ -748,6 +750,44 @@ begin
     DeleteFile(VerifyLog);
 end;
 
+procedure ClearServiceResult();
+begin
+  DeleteFile(ExpandConstant('{app}\scripts\result-service.txt'));
+end;
+
+procedure ClearAutostartResult();
+begin
+  DeleteFile(ExpandConstant('{app}\scripts\result-autostart.txt'));
+end;
+
+function TakeStepResult(Name: String): Integer;
+var
+  FileName: String;
+  Contents: AnsiString;
+begin
+  FileName := ExpandConstant('{app}\scripts\result-') + Name + '.txt';
+  Result := -1;
+  if LoadStringFromFile(FileName, Contents) then
+    Result := StrToIntDef(Trim(String(Contents)), -1);
+  DeleteFile(FileName);
+  Log(Name + ' script exit code ' + IntToStr(Result));
+end;
+
+procedure VerifyServiceAutostart();
+var
+  StartType: Cardinal;
+begin
+  if (TakeStepResult('autostart') <> 0) or
+     (not RegQueryDWordValue(HKLM, 'SYSTEM\CurrentControlSet\Services\SunshineService', 'Start', StartType)) or
+     (StartType <> 2) then
+  begin
+    ServiceVerifyFailed := True;
+    Log('Service autostart verification failed');
+    if not WizardSilent then
+      MsgBox(ExpandConstant(CustomMessage('MsgServiceInstallFailed')), mbError, MB_OK);
+  end;
+end;
+
 procedure VerifyServiceInstalled();
 var
   ExpectedPath, ImagePath, Lower, Detail, TmpFile, Line: String;
@@ -755,6 +795,14 @@ var
   Found: Boolean;
   Lines: TArrayOfString;
 begin
+  ResultCode := TakeStepResult('service');
+  if ResultCode <> 0 then
+  begin
+    ServiceVerifyFailed := True;
+    if not WizardSilent then
+      MsgBox(ExpandConstant(CustomMessage('MsgServiceInstallFailed')) + #13#10 + IntToStr(ResultCode), mbError, MB_OK);
+    Exit;
+  end;
   ExpectedPath := ExpandConstant('{app}\tools\sunshinesvc.exe');
   Lower := Lowercase(ExpectedPath);
 
@@ -795,7 +843,7 @@ begin
   // parse localized labels such as BINARY_PATH_NAME/NOMBRE_RUTA_BINARIO.
   TmpFile := ExpandConstant('{tmp}\sc_qc_sunshineservice_verify.txt');
   ResultCode := -1;
-  Exec(ExpandConstant('{cmd}'), '/c sc qc SunshineService > "' + TmpFile + '" 2>&1',
+  Exec(ExpandConstant('{cmd}'), '/c ""' + ExpandConstant('{sys}\sc.exe') + '" qc SunshineService > "' + TmpFile + '" 2>&1"',
        '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
   if (ResultCode = 0) and LoadStringsFromFile(TmpFile, Lines) then
   begin
@@ -957,11 +1005,11 @@ var
 begin
   Result := '';
   // Stop the Sunshine service
-  Exec('net', 'stop SunshineService', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Exec(ExpandConstant('{sys}\net.exe'), 'stop SunshineService', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
   // Kill any running processes
-  Exec('taskkill', '/f /im sunshine.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-  Exec('taskkill', '/f /im sunshine-gui.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-  Exec('taskkill', '/f /im sunshinesvc.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/f /im sunshine.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/f /im sunshine-gui.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/f /im sunshinesvc.exe', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
   // Small delay to allow processes to release files
   Sleep(1000);
 end;
