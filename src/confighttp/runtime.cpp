@@ -410,6 +410,30 @@ namespace confighttp::runtime {
     }
 
     void
+    changeRuntimeHostAudio(resp_https_t response, req_https_t request) {
+      if (!authenticate(response, request) || !require_localhost(response, request, "changing runtime host audio")) return;
+      json body;
+      if (!read_json_body(response, request, body)) return;
+      if (!body.contains("clientname") || !body["clientname"].is_string() ||
+          !body.contains("enabled") || !body["enabled"].is_boolean() || body["clientname"] == "") {
+        write_runtime_error(response, web::StatusCode::bad_request, 400, "clientname and boolean enabled are required");
+        return;
+      }
+      const auto client = body["clientname"].get<std::string>();
+      const bool enabled = body["enabled"].get<bool>();
+      const bool success = stream::session::set_host_audio_for_client(client, enabled);
+      json result {
+        { "success", success },
+        { "status_code", success ? 200 : 404 },
+        { "client_name", client },
+        { "host_audio", enabled },
+      };
+      if (!success) result["status_message"] = "No matching active audio stream";
+      response->write(success ? web::StatusCode::ok : web::StatusCode::not_found, result.dump());
+      response->close_connection_after_response = true;
+    }
+
+    void
     changeRuntimeBitrate(resp_https_t response, req_https_t request) {
       if (!authenticate(response, request)) return;
 
@@ -541,6 +565,7 @@ namespace confighttp::runtime {
     server.resource["^/api/runtime/hdr$"]["GET"] = getRuntimeHdrStatus;
     server.resource["^/api/runtime/hdr-calibration$"]["GET"] = getRuntimeHdrCalibration;
     server.resource["^/api/runtime/hdr-calibration$"]["POST"] = saveRuntimeHdrCalibration;
+    server.resource["^/api/runtime/audio$"]["POST"] = changeRuntimeHostAudio;
     server.resource["^/api/runtime/bitrate$"]["GET"] = changeRuntimeBitrate;
     server.resource["^/api/perf/current$"]["GET"] = getPerfCurrent;
     server.resource["^/api/perf/frame-rates$"]["POST"] = setPerfFrameRates;

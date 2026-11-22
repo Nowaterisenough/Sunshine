@@ -4917,6 +4917,8 @@ namespace stream {
       session->hdr_target_source = launch_session.hdr_target_source;
 
       session->config = config;
+      session->config.audio.host_audio_enabled = std::make_shared<std::atomic_bool>(
+        config.audio.flags[audio::config_t::HOST_AUDIO]);
       session->config.monitor.capture_target = std::make_shared<streaming::capture_target_t>();
 
       session->control.connect_data = launch_session.control_connect_data;
@@ -5036,6 +5038,21 @@ namespace stream {
       return false;
     }
 
+    bool
+    set_host_audio_for_client(const std::string &client_name, bool enabled) {
+      auto broadcast = broadcast_shared.try_ref();
+      if (!broadcast) return false;
+      auto lock = broadcast->control_server._sessions.lock();
+      for (auto session : *broadcast->control_server._sessions) {
+        if (session->client_name == client_name && session->lifecycle.state() == state_e::RUNNING &&
+            !audio::is_mat_codec(session->config.audio.codec)) {
+          session->config.audio.host_audio_enabled->store(enabled, std::memory_order_release);
+          return true;
+        }
+      }
+      return false;
+    }
+
     std::vector<session_info_t>
     get_all_sessions_info() {
       std::vector<session_info_t> sessions_info;
@@ -5118,7 +5135,7 @@ namespace stream {
           info.bitrate = session_p->config.monitor.bitrate_budget->total();
 
           // Get audio and other settings
-          info.host_audio = session_p->config.audio.flags[audio::config_t::HOST_AUDIO];
+          info.host_audio = session_p->config.audio.host_audio_enabled->load(std::memory_order_acquire);
           info.enable_hdr = session_p->config.monitor.dynamicRange > 0;
           info.enable_mic = session_p->audio.enable_mic;
           info.use_vdd = session_p->use_vdd;

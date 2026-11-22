@@ -20,6 +20,7 @@ extern "C" {
 
 // local includes
 #include "audio.h"
+#include "audio_sink_switch.h"
 #include "config.h"
 #include "globals.h"
 #include "logging.h"
@@ -494,67 +495,60 @@ namespace audio {
       return;
     }
 
-    // Order of priority:
-    // 1. Virtual sink
-    // 2. Audio sink
-    // 3. Host
-    std::string *sink = &ref->sink.host;
-    if (!config::audio.sink.empty()) {
-      sink = &config::audio.sink;
-    }
-
+    auto host_audio = [&]() {
+      return config.host_audio_enabled ? config.host_audio_enabled->load(std::memory_order_acquire) :
+                                         config.flags[config_t::HOST_AUDIO];
+    };
     int capture_channels = stream.channelCount;
     const std::uint8_t *capture_mapping = stream.mapping;
-
-    // Prefer the virtual sink if host playback is disabled or there's no other sink
-    if (ref->sink.null && (!config.flags[config_t::HOST_AUDIO] || sink->empty())) {
-      auto &null = *ref->sink.null;
-      switch (stream.channelCount) {
-        case 2:
-          sink = &null.stereo;
-          break;
-        case 6:
-          sink = &null.surround51;
-          break;
-        case 8:
-          sink = &null.surround71;
-          break;
-        case 12:
-          if (!null.surround714.empty()) {
-            sink = &null.surround714;
-            if (!null.surround71.empty() && !control->is_sink_format_supported(null.surround714)) {
-              BOOST_LOG(info) << "Virtual audio sink doesn't support 7.1.4, capturing 7.1 with silent height channels"sv;
-              sink = &null.surround71;
-              capture_channels = 8;
-              capture_mapping = platf::speaker::map_surround71;
+    auto select_sink = [&](bool play_on_host) {
+      auto *sink = config::audio.sink.empty() ? &ref->sink.host : &config::audio.sink;
+      capture_channels = stream.channelCount;
+      capture_mapping = stream.mapping;
+      // Prefer the virtual sink if host playback is disabled or there's no other sink
+      if (ref->sink.null && (!play_on_host || sink->empty())) {
+        auto &null = *ref->sink.null;
+        switch (stream.channelCount) {
+          case 2:
+            sink = &null.stereo;
+            break;
+          case 6:
+            sink = &null.surround51;
+            break;
+          case 8:
+            sink = &null.surround71;
+            break;
+          case 12:
+            if (!null.surround714.empty()) {
+              sink = &null.surround714;
+              if (!null.surround71.empty() && !control->is_sink_format_supported(null.surround714)) {
+                BOOST_LOG(info) << "Virtual audio sink doesn't support 7.1.4, capturing 7.1 with silent height channels"sv;
+                sink = &null.surround71;
+                capture_channels = 8;
+                capture_mapping = platf::speaker::map_surround71;
+              }
             }
-          }
-          break;
-      }
-    }
-
-    // Only the first to start a session may change the default sink
-    if (!ref->sink_flag->exchange(true, std::memory_order_acquire)) {
-      // If the selected sink is different than the current one, change sinks.
-      ref->restore_sink = ref->sink.host != *sink;
-      // Record the selected sink even when it already is the default so forced
-      // retention can restore it after another application changes the default.
-      if (ref->restore_sink || (config::audio.keep_sink_default && !sink->empty())) {
-        const auto sink_status = control->set_sink(*sink);
-        // If this was already the active default, a policy failure must not
-        // prevent an otherwise valid audio capture from starting.
-        if (sink_status && ref->restore_sink) {
-          return;
+            break;
         }
       }
-    }
+      return *sink;
+    };
 
-    auto frame_size = config.packetDuration * stream.sampleRate / 1000;
-    bool continuous_audio = config.flags[config_t::CONTINUOUS_AUDIO];
-    // An explicitly configured sink remains the capture endpoint across default-device
-    // changes. An empty sink keeps the existing behavior of following the current default.
-    const std::string capture_sink = config::audio.sink.empty() ? std::string {} : *sink;
-    auto mic = control->microphone(capture_mapping, capture_channels, stream.sampleRate, frame_size, continuous_audio, capture_sink);
+    const auto frame_size = config.packetDuration * stream.sampleRate / 1000;
+    const bool continuous_audio = config.flags[config_t::CONTINUOUS_AUDIO];
+    auto open_microphone = [&](const std::string &sink) {
+      const auto capture_sink = config::audio.sink.empty() ? std::string {} : sink;
+      return control->microphone(capture_mapping, capture_channels, stream.sampleRate, frame_size, continuous_audio, capture_sink);
+    };
+    auto apply_sink = [&](const std::string &target) {
+      std::lock_guard lock { ref->sink_mutex };
+      return audio_sink_switch::apply_target_sink(*control, ref->sink.host, target,
+        config::audio.keep_sink_default, ref->restore_sink);
+    };
+    bool applied_host_audio = host_audio();
+    auto sink = select_sink(applied_host_audio);
+    if (!ref->sink_flag->exchange(true, std::memory_order_acquire) && !apply_sink(sink)) return;
+    auto mic = open_microphone(sink);
     if (!mic) {
       BOOST_LOG(error) << "Audio capture: failed to initialize microphone";
       return;
@@ -577,11 +571,29 @@ namespace audio {
       shutdown_event->view();
     });
 
-    int samples_per_frame = frame_size * capture_channels;
-
     while (!shutdown_event->peek()) {
-      std::vector<float> sample_buffer;
-      sample_buffer.resize(samples_per_frame);
+      const bool desired = host_audio();
+      if (desired != applied_host_audio) {
+        auto target = select_sink(desired);
+        if (target != sink) {
+          mic.reset();
+          if (!apply_sink(target)) {
+            BOOST_LOG(error) << "Audio capture: failed to change default playback device"sv;
+            return;
+          }
+          sink = std::move(target);
+        }
+        applied_host_audio = desired;
+      }
+      if (!mic) {
+        mic = open_microphone(sink);
+        if (!mic) {
+          BOOST_LOG(warning) << "Couldn't re-initialize audio input"sv;
+          shutdown_event->view(1s);
+          continue;
+        }
+      }
+      std::vector<float> sample_buffer(frame_size * capture_channels);
 
       auto status = mic->sample(sample_buffer);
       switch (status) {
@@ -592,12 +604,6 @@ namespace audio {
         case platf::capture_e::reinit:
           BOOST_LOG(info) << "Reinitializing audio capture"sv;
           mic.reset();
-          do {
-            mic = control->microphone(capture_mapping, capture_channels, stream.sampleRate, frame_size, continuous_audio, capture_sink);
-            if (!mic) {
-              BOOST_LOG(warning) << "Couldn't re-initialize audio input"sv;
-            }
-          } while (!mic && !shutdown_event->view(5s));
           continue;
         default:
           return;
@@ -706,23 +712,13 @@ namespace audio {
       return;
     }
 
-    const bool restore_assigned_sink = config::audio.keep_sink_default && ctx.control->has_assigned_sink();
-    if (!ctx.restore_sink && !restore_assigned_sink) {
-      return;
-    }
-
-    // Change back to the host sink, unless there was none
-    const std::string &sink = ctx.sink.host.empty() ? config::audio.sink : ctx.sink.host;
-    if (!sink.empty()) {
-      // Windows can skip restoration when the user changed the default sink.
-      if (!ctx.control->restore_sink_if_assigned(sink)) {
-        // Platforms without ownership-aware restoration retain the previous behavior
-        // when Sunshine actually changed the default sink.
-        if (ctx.restore_sink) {
-          ctx.control->set_sink(sink);
-        }
-      }
-    }
+    std::lock_guard lock { ctx.sink_mutex };
+    audio_sink_switch::restore_on_stop(
+      *ctx.control,
+      ctx.sink.host,
+      config::audio.sink,
+      config::audio.keep_sink_default,
+      ctx.restore_sink);
   }
 
   void apply_surround_params(opus_stream_config_t &stream, const stream_params_t &params) {

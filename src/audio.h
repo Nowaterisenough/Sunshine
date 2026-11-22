@@ -9,7 +9,9 @@
 #include "thread_safe.h"
 #include "utility.h"
 
+#include <atomic>
 #include <bitset>
+#include <mutex>
 namespace spatial_transport {
   struct LiveSession;
 }
@@ -86,6 +88,7 @@ namespace audio {
     stream_params_t customStreamParams;
 
     std::bitset<MAX_FLAGS> flags;
+    std::shared_ptr<std::atomic_bool> host_audio_enabled;
   };
 
   struct audio_ctx_t {
@@ -94,6 +97,7 @@ namespace audio {
 
     std::unique_ptr<platf::audio_control_t> control;
 
+    std::mutex sink_mutex;
     bool restore_sink;
     platf::sink_t sink;
   };
