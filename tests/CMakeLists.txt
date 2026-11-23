@@ -528,6 +528,12 @@ set_target_properties(loopback_usbip_bridge_unit_tests PROPERTIES
         CXX_STANDARD_REQUIRED ON)
 add_test(NAME loopback_usbip_bridge_unit_tests COMMAND loopback_usbip_bridge_unit_tests)
 
+add_executable(unicode_input_unit_tests ${CMAKE_SOURCE_DIR}/tests/unit/platform/windows/test_unicode_input.cpp)
+target_include_directories(unicode_input_unit_tests PRIVATE "${CMAKE_SOURCE_DIR}")
+target_link_libraries(unicode_input_unit_tests PRIVATE gtest_main sunshine_project_options sunshine_coverage)
+set_target_properties(unicode_input_unit_tests PROPERTIES CXX_STANDARD 23)
+add_test(NAME unicode_input_unit_tests COMMAND unicode_input_unit_tests)
+
 add_executable(virtual_touchscreen_unit_tests
         ${CMAKE_SOURCE_DIR}/src/remote_usb/virtual_touchscreen_device.cpp
         ${CMAKE_SOURCE_DIR}/tests/unit/test_virtual_touchscreen_device.cpp)
@@ -642,6 +648,7 @@ list(FILTER TEST_SOURCES EXCLUDE REGEX "/tests/mat-live/")
 # These files already run in registered standalone suites. Keep one copy of
 # their assertions and isolate their fixtures from the aggregate host state.
 list(REMOVE_ITEM TEST_SOURCES
+        ${CMAKE_SOURCE_DIR}/tests/unit/platform/windows/test_unicode_input.cpp
         ${CMAKE_SOURCE_DIR}/tests/unit/test_ai_provider.cpp
         ${CMAKE_SOURCE_DIR}/tests/unit/test_client_fingerprint.cpp
         ${CMAKE_SOURCE_DIR}/tests/unit/test_config_overrides.cpp
