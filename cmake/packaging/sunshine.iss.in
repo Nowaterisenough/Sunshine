@@ -287,6 +287,7 @@ Source: "{#MySourceDir}\scripts\install-vsink.bat"; DestDir: "{app}\scripts"; Fl
 Source: "{#MySourceDir}\scripts\uninstall-vsink.bat"; DestDir: "{app}\scripts"; Flags: ignoreversion skipifsourcedoesntexist
 
 ; Optional diagnostic tools
+Source: "{#MySourceDir}\tools\alkaidlab_pyrowave_probe.exe"; DestDir: "{app}\tools"; Flags: ignoreversion; Components: application
 Source: "{#MySourceDir}\tools\dxgi-info.exe"; DestDir: "{app}\tools"; Flags: ignoreversion; Components: tools
 Source: "{#MySourceDir}\tools\audio-info.exe"; DestDir: "{app}\tools"; Flags: ignoreversion; Components: tools
 

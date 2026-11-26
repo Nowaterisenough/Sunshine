@@ -42,6 +42,10 @@ install(TARGETS audio-info RUNTIME DESTINATION "tools" COMPONENT audio)
 # Mandatory tools
 install(TARGETS sunshinesvc RUNTIME DESTINATION "tools" COMPONENT application)
 install(TARGETS qiin-tabtip RUNTIME DESTINATION "tools" COMPONENT application)
+install(TARGETS alkaidlab_pyrowave_probe RUNTIME DESTINATION "tools" COMPONENT application)
+# The host runs the probe next to its own executable: a targeted build of sunshine must produce
+# the tool as well, or the probe cannot start and PyroWave stays unavailable in that build.
+add_dependencies(sunshine alkaidlab_pyrowave_probe)
 
 # The optional self-contained runtime is a separate release asset. The main
 # package carries only its pinned download manifest, keeping the feature

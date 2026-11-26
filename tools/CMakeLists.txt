@@ -71,6 +71,18 @@ target_compile_options(test_args PRIVATE ${SUNSHINE_COMPILE_OPTIONS})
 # 明确标记为不安装（开发测试工具），但可以正常构建
 # 注意：不会在 cmake/packaging/windows.cmake 中安装，所以不会被打包
 
+# The out-of-process Vulkan probe of the PyroWave runtime: the host runs it once
+# when a client actually selects the format, and its exit code is the whole answer. A third-party
+# implicit layer that crashes or hangs ends only this process.
+add_executable(alkaidlab_pyrowave_probe alkaidlab_pyrowave_probe.cpp)
+set_target_properties(alkaidlab_pyrowave_probe PROPERTIES CXX_STANDARD 23)
+target_link_libraries(alkaidlab_pyrowave_probe
+        PRIVATE Pyrowave::Runtime
+        Threads::Threads
+        ${PLATFORM_LIBRARIES}
+        sunshine_project_options)
+target_compile_options(alkaidlab_pyrowave_probe PRIVATE ${SUNSHINE_COMPILE_OPTIONS})
+
 if(WIN32)
     add_executable(vdd-frame-channel-probe vdd_frame_channel_probe.cpp)
     set_target_properties(vdd-frame-channel-probe PROPERTIES
