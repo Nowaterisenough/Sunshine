@@ -1988,6 +1988,8 @@ namespace config {
         "status",           // API响应状态，不是配置项
         "platform",         // 平台信息，编译时确定，只读
         "version",          // 版本号，只读
+        "windows_build",
+        "widget_token_configured",
         "active_encoder",   // 运行时探测后实际使用的编码器，只读
         "nvidia_vsync",  // NVIDIA compatibility capability and runtime state, read-only
         "active_nvenc_frame_budget",  // NVENC 帧预算护栏的运行时报告，只读
