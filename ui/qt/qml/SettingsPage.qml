@@ -24,11 +24,15 @@ ColumnLayout {
         const values = host.config
         return values[key] === undefined ? String(fallback) : String(values[key])
     }
+    function toggleOn(key, fallback) {
+        return ["enabled", "enable", "true", "yes", "on", "1"].includes(current(key, fallback).toLowerCase())
+    }
     readonly property var groups: [
         [
             {title: qsTr("主机名称"), detail: qsTr("在 Moonlight 的主机列表中显示"), key: "sunshine_name", fallback: "", type: "text"},
             {title: qsTr("日志级别"), detail: qsTr("通常使用“信息”，排查问题时可改为“调试”"), key: "min_log_level", fallback: "2", type: "choice", choices: [{text: qsTr("调试"), value: "1"}, {text: qsTr("信息"), value: "2"}, {text: qsTr("警告"), value: "3"}, {text: qsTr("错误"), value: "4"}]},
-            {title: qsTr("最后会话结束时停止应用"), detail: qsTr("没有客户端串流时结束当前应用"), key: "stop_on_last_video_session", fallback: "disabled", type: "toggle"}
+            {title: qsTr("自动结束串流"), detail: qsTr("最后一个视频客户端断开后结束串流"), key: "stop_on_last_video_session", fallback: "disabled", type: "toggle"},
+            {title: qsTr("同时结束应用"), detail: qsTr("自动结束串流时关闭应用，关闭此项可保留应用供重连"), key: "stop_and_terminate_on_last_video_session", fallback: "enabled", type: "toggle", requires: "stop_on_last_video_session"}
         ],
         [
             {title: qsTr("编码器"), detail: qsTr("自动选择适合此主机的编码后端"), key: "encoder", fallback: "", type: "choice", choices: encoderChoices()},
@@ -96,14 +100,15 @@ ColumnLayout {
             description: modelData.detail
             Loader {
                 id: fieldLoader
-                enabled: host.connected && !host.busy
+                enabled: host.connected && !host.busy && (!row.modelData.requires ||
+                         page.toggleOn(row.modelData.requires, "disabled"))
                 sourceComponent: row.modelData.type === "toggle" ? toggleEditor : row.modelData.type === "choice" ? choiceEditor : textEditor
             }
             Component {
                 id: toggleEditor
                 SegmentedControl {
                     model: [qsTr("关闭"), qsTr("开启")]
-                    currentIndex: ["enabled", "true", "1"].includes(page.current(row.modelData.key, row.modelData.fallback)) ? 1 : 0
+                    currentIndex: page.toggleOn(row.modelData.key, row.modelData.fallback) ? 1 : 0
                     onActivated: function(index) { host.setValue(row.modelData.key, row.modelData.boolValue ? String(index === 1) : index === 1 ? "enabled" : "disabled") }
                 }
             }
