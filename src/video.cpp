@@ -5050,7 +5050,10 @@ namespace video {
     auto encoder_list = encoders;
 
     // If we already have a good encoder, check to see if another probe is required
-    if (!target && chosen_encoder && !(chosen_encoder->flags & ALWAYS_REPROBE) && !platf::needs_encoder_reenumeration()) {
+    static int probed_ltr_frames = -1;
+    const int ltr_frames = config::video.amd.amd_ltr_frames;
+    if (!target && chosen_encoder && !(chosen_encoder->flags & ALWAYS_REPROBE) &&
+        probed_ltr_frames == ltr_frames && !platf::needs_encoder_reenumeration()) {
       BOOST_LOG(info) << "Using cached encoder validation results";
       active_encoder_for_status.store(chosen_encoder, std::memory_order_release);
       return 0;
@@ -5290,7 +5293,9 @@ namespace video {
     auto &encoder = *chosen_encoder;
     active_encoder_for_status.store(chosen_encoder, std::memory_order_release);
 
-    last_encoder_probe_supported_ref_frames_invalidation = (encoder.flags & REF_FRAMES_INVALIDATION);
+    probed_ltr_frames = ltr_frames;
+    last_encoder_probe_supported_ref_frames_invalidation = supports_ref_frame_invalidation(
+      encoder.name, (encoder.flags & REF_FRAMES_INVALIDATION) != 0, ltr_frames);
     last_encoder_probe_supported_yuv444_for_codec[0] = encoder.h264[encoder_t::PASSED] &&
                                                        encoder.h264[encoder_t::YUV444];
     last_encoder_probe_supported_yuv444_for_codec[1] = encoder.hevc[encoder_t::PASSED] &&
