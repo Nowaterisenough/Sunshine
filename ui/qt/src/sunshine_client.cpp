@@ -3,7 +3,9 @@
 
 #include <QCoreApplication>
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
+#include <QStandardPaths>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QNetworkProxy>
@@ -79,6 +81,23 @@ void SunshineClient::request(const QByteArray &method, const QString &path, cons
     QNetworkRequest req(url);
     req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
     req.setTransferTimeout(10000);
+    if (path.startsWith("/api/v1/file-mapping/")) {
+        // Resolve on every request so a host restart or session change rotates access.
+#ifdef Q_OS_WIN
+        const QDir base = m_executable.isEmpty() ? QDir(QCoreApplication::applicationDirPath() + "/../..")
+                                                : QFileInfo(m_executable).absoluteDir();
+        QFile file(base.filePath("config/local-auth.token"));
+#else
+        QFile file(QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + "/sunshine/local-auth.token");
+#endif
+        const QByteArray token = file.open(QIODevice::ReadOnly) ? file.read(65) : QByteArray{};
+        if (token.size() != 64) {
+            notify(tr("无法读取本机共享凭据，请检查主机程序路径和当前用户权限。"), true);
+            callback(false, {}, {});
+            return;
+        }
+        req.setRawHeader("X-Sunshine-Local-Token", token);
+    }
     req.setRawHeader("Accept", text ? "text/plain" : "application/json");
     if (text) req.setRawHeader("X-Log-Offset", "0");
     if (method != "GET") req.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
@@ -194,7 +213,7 @@ void SunshineClient::discardChanges() { if (!m_busy) { m_edits = {}; emit config
 QJsonObject SunshineClient::writableConfig(const QJsonObject &source) {
     static const QStringList readonly = {"status", "platform", "version", "display_devices", "adapters",
         "active_encoder", "active_nvenc_frame_budget", "nvidia_vsync", "pair_name",
-        "widget_token_configured", "usb_forwarding_config_version"};
+        "file_mappings", "file_mapping_port", "widget_token_configured", "usb_forwarding_config_version"};
     QJsonObject result;
     for (auto it = source.begin(); it != source.end(); ++it) {
         if (!readonly.contains(it.key()) && !it.value().isObject() && !it.value().isArray())

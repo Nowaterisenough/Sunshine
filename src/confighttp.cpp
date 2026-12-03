@@ -6,6 +6,7 @@
 #include "ai/http_stream.h"
 #include "config.h"
 #include "confighttp/routes.h"
+#include "confighttp/local_auth_token.h"
 #include "confighttp/types.h"
 #include "globals.h"
 #include "image_enhancement/api.h"
@@ -27,6 +28,9 @@ namespace confighttp {
     auto address_family = net::af_from_enum_string(config::sunshine.address_family);
 
     https_server_t server { config::nvhttp.cert, config::nvhttp.pkey };
+    local_auth_token::initialize();
+    local_auth_token::start_monitor();
+    auto stop_token_monitor = util::fail_guard([] { local_auth_token::stop_monitor(); });
     register_routes(server);
     server.config.reuse_address = true;
     server.config.address = net::get_bind_address(address_family);

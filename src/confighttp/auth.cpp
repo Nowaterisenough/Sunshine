@@ -5,6 +5,7 @@
 #define BOOST_BIND_GLOBAL_PLACEHOLDERS
 
 #include "auth.h"
+#include "local_auth_token.h"
 #include "common.h"
 #include "src/config.h"
 #include "src/crypto.h"
@@ -135,6 +136,20 @@ namespace confighttp {
       { "Location", path }
     };
     response->write(web::StatusCode::temporary_redirect, headers);
+  }
+
+  bool
+  authenticate_file_mapping_panel(resp_https_t response, req_https_t request) {
+    if (!authorize_browser_request(response, request)) return false;
+    const auto token = get_single_request_header(request, local_auth_token::header_name);
+    const auto peer = net::normalize_address(request->remote_endpoint().address());
+    const bool forwarded = request->header.count("Forwarded") || request->header.count("X-Forwarded-For") ||
+                           request->header.count("X-Real-IP") || request->header.count("X-Forwarded-Host");
+    if (peer.is_loopback() && !forwarded && token.valid && token.value && local_auth_token::matches(*token.value)) {
+      return true;
+    }
+    write_json_error(response, web::StatusCode::forbidden, "Local Panel credential required");
+    return false;
   }
 
   bool
