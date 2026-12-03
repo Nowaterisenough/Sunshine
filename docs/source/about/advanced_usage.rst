@@ -1043,6 +1043,7 @@ min_fps_factor <https://localhost:47990/config/#min_fps_factor>`__
 
 **Description**
    Percentage of error correcting packets per data packet in each video frame.
+   With automatic FEC disabled and the client following the host, setting this value to 0 disables video RS parity packets.
 
    .. warning:: Higher values can correct for more network packet loss, but at the cost of increasing bandwidth usage.
 
@@ -1050,7 +1051,7 @@ min_fps_factor <https://localhost:47990/config/#min_fps_factor>`__
    ``20``
 
 **Range**
-   ``1-255``
+   ``0-255``
 
 **Example**
    .. code-block:: text
