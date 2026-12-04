@@ -19,6 +19,7 @@ class SunshineClient : public QObject {
     Q_PROPERTY(bool noticeIsError READ noticeIsError NOTIFY noticeChanged)
     Q_PROPERTY(int port READ port WRITE setPort NOTIFY stateChanged)
     Q_PROPERTY(QVariantMap config READ config NOTIFY configChanged)
+    Q_PROPERTY(QVariantList shares READ shares NOTIFY sharesChanged)
     Q_PROPERTY(QVariantList audioOutputs READ audioOutputs NOTIFY audioOutputsChanged)
     Q_PROPERTY(QVariantList apps READ apps NOTIFY appsChanged)
     Q_PROPERTY(QVariantList clients READ clients NOTIFY clientsChanged)
@@ -36,6 +37,7 @@ public:
     bool noticeIsError() const { return m_noticeIsError; }
     int port() const { return m_port; }
     QVariantMap config() const;
+    QVariantList shares() const { return m_shares.toVariantList(); }
     QVariantList audioOutputs() const { return m_audioOutputs.toVariantList(); }
     QVariantList apps() const { return m_apps.toVariantList(); }
     QVariantList clients() const { return m_clients.toVariantList(); }
@@ -48,6 +50,9 @@ public:
     Q_INVOKABLE void refresh();
     Q_INVOKABLE void refreshSessions();
     Q_INVOKABLE void refreshLogs();
+    Q_INVOKABLE void refreshShares();
+    Q_INVOKABLE void shareDirectory(const QString &path);
+    Q_INVOKABLE void revokeShare(const QString &id);
     Q_INVOKABLE void setValue(const QString &key, const QString &value);
     Q_INVOKABLE QString value(const QString &key, const QString &fallback = {}) const;
     Q_INVOKABLE void discardChanges();
@@ -69,6 +74,7 @@ public:
 signals:
     void stateChanged();
     void configChanged();
+    void sharesChanged();
     void audioOutputsChanged();
     void appsChanged();
     void appListInvalidated();
@@ -88,6 +94,7 @@ private:
     void mutate(const QString &path, const QJsonObject &body, const QString &operation);
     void loadApps();
     void loadClients();
+    void updateShares(const QString &id, const QString &path);
     void changeApp(int index, const QVariantMap &fields, bool remove);
     static QJsonObject writableConfig(const QJsonObject &source);
 
@@ -95,7 +102,7 @@ private:
     QTimer m_poll;
     QJsonObject m_config;
     QJsonObject m_edits;
-    QJsonArray m_audioOutputs, m_apps, m_clients, m_sessions;
+    QJsonArray m_shares, m_audioOutputs, m_apps, m_clients, m_sessions;
     QString m_notice, m_logs, m_executable;
     int m_port = 47990;
     int m_generation = 0;

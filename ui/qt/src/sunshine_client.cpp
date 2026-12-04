@@ -56,6 +56,7 @@ void SunshineClient::setPort(int port) {
     ++m_generation;
     m_port = port;
     m_connected = m_setupRequired = m_refreshing = m_polling = m_loadingLogs = false;
+    m_shares = {}; m_audioOutputs = {}; emit sharesChanged(); emit audioOutputsChanged();
     m_config = {}; m_apps = {}; m_clients = {}; m_sessions = {}; m_logs.clear();
     QSettings().setValue("host/port", port);
     emit stateChanged(); emit configChanged(); emit appsChanged(); emit clientsChanged();
@@ -167,6 +168,38 @@ void SunshineClient::refresh() {
         }
         emit stateChanged();
     }, m_poll.isActive());
+}
+
+void SunshineClient::refreshShares() {
+    if (!beginMutation()) return;
+    request("GET", "/api/v1/file-mapping/mappings", {}, [this](bool ok, const QJsonObject &obj, const QByteArray &) {
+        m_shares = ok ? obj.value("mappings").toArray() : QJsonArray{};
+        endMutation();
+        emit sharesChanged();
+    });
+}
+
+void SunshineClient::shareDirectory(const QString &path) {
+    const auto url = QUrl(path);
+    const auto local = url.isLocalFile() ? url.toLocalFile() : path;
+    if (!local.isEmpty()) updateShares({}, local);
+}
+
+void SunshineClient::revokeShare(const QString &id) {
+    static const QRegularExpression valid("^[A-Za-z0-9_-]{1,64}$");
+    if (valid.match(id).hasMatch()) updateShares(id, {});
+}
+
+void SunshineClient::updateShares(const QString &id, const QString &path) {
+    if (!beginMutation()) return;
+    const QString base = "/api/v1/file-mapping/mappings";
+    const bool remove = !id.isEmpty();
+    request(remove ? "DELETE" : "POST", remove ? base + "/" + id : base,
+            remove ? QJsonObject{} : QJsonObject{{"path", path}},
+            [this](bool ok, const QJsonObject &, const QByteArray &) {
+                endMutation();
+                if (ok) refreshShares();
+            });
 }
 
 void SunshineClient::loadApps() {

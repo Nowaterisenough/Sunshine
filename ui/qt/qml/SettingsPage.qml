@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import QtQuick.Dialogs as Native
 
 ColumnLayout {
     id: page
@@ -155,6 +156,50 @@ ColumnLayout {
         PanelText { text: !page.inputsValid ? qsTr("请修正标红的数值") : host.dirty ? qsTr("有未保存的更改") : qsTr("设置与主机同步"); color: !page.inputsValid ? Theme.danger : host.dirty ? Theme.accent : Theme.muted; Layout.fillWidth: true; font.pixelSize: 12 }
         PanelButton { text: qsTr("放弃更改"); subtle: true; enabled: host.dirty && !host.busy; onClicked: host.discardChanges() }
         PanelButton { text: qsTr("保存设置"); primary: true; enabled: page.inputsValid && host.dirty && host.connected && !host.busy; onClicked: host.saveConfig() }
+    }
+    ColumnLayout {
+        Layout.fillWidth: true
+        visible: page.category === 3 && host.connected && host.config.platform === "windows"
+        onVisibleChanged: if (visible && !host.busy) host.refreshShares()
+        SectionTitle { title: qsTr("共享文件夹"); description: qsTr("已配对设备可只读访问。旧共享或位置变化后需重新确认。") }
+        Repeater {
+            model: host.shares || []
+            delegate: SettingCard {
+                required property var modelData
+                title: modelData.name
+                description: modelData.path + " · " + ({ready: qsTr("已共享"), needs_confirmation: qsTr("待确认"),
+                    missing: qsTr("目录不存在"), not_directory: qsTr("路径不是目录")}[modelData.status] || qsTr("暂时不可用"))
+                PanelButton {
+                    visible: modelData.status === "needs_confirmation"
+                    text: qsTr("重新确认"); enabled: !host.busy
+                    onClicked: shareDialog.ask(modelData.path, "")
+                }
+                PanelButton {
+                    text: qsTr("撤销共享"); enabled: !host.busy; subtle: true
+                    onClicked: shareDialog.ask(modelData.path, modelData.id)
+                }
+            }
+        }
+        RowLayout {
+            PanelButton { text: qsTr("添加共享"); enabled: !host.busy; onClicked: folder.open() }
+            PanelButton { text: qsTr("刷新"); enabled: !host.busy; subtle: true; onClicked: host.refreshShares() }
+        }
+    }
+    Native.FolderDialog {
+        id: folder; title: qsTr("选择要共享的文件夹")
+        onAccepted: shareDialog.ask(selectedFolder.toString(), "")
+    }
+    PanelDialog {
+        id: shareDialog
+        property string path
+        property string removeId
+        function ask(directory, id) { path = directory; removeId = id; open() }
+        width: Math.min(page.width, 460)
+        parent: Overlay.overlay; anchors.centerIn: parent; modal: true
+        title: removeId ? qsTr("撤销此共享？") : qsTr("允许已配对设备只读访问？")
+        standardButtons: Dialog.Ok | Dialog.Cancel
+        contentItem: Label { text: shareDialog.path; textFormat: Text.PlainText; wrapMode: Text.WrapAnywhere }
+        onAccepted: removeId ? host.revokeShare(removeId) : host.shareDirectory(path)
     }
     SectionTitle { title: qsTr("服务维护"); description: qsTr("大部分设置在重启主机后完整生效。请先结束正在进行的游戏。") }
     SettingCard {
