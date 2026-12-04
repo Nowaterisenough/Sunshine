@@ -529,26 +529,22 @@ namespace platf {
                     << "; active virtual controllers are unchanged"sv;
   }
 
-  static int
-  effective_gamepad_mode() {
-    const auto app_mode = current_gamepad_mode.load(std::memory_order_relaxed);
-    if (app_mode != 0) {
-      return app_mode;
-    }
-    const auto global_mode = current_global_gamepad_mode.load(std::memory_order_relaxed);
-    if (global_mode != 0) {
-      return global_mode;
-    }
-    if (config::input.gamepad == "x360"sv) return 2;
-    if (config::input.gamepad == "ds4"sv) return 3;
-    if (config::input.gamepad == "ds5"sv) return 4;
-    return 1;
-  }
+  struct gamepad_selection_t {
+    int mode;
+    const char *source;
+  };
 
-  static int
+  static gamepad_selection_t
   selected_gamepad_mode(std::string_view client_gamepad) {
-    const bool client_declared = !client_gamepad.empty() && config::input.client_gamepad_override;
-    return client_declared ? gamepad_mode_from_preference(client_gamepad) : effective_gamepad_mode();
+    const int app_mode = current_gamepad_mode.load(std::memory_order_relaxed);
+    // An explicit per-game model takes precedence over a client preference.
+    if (app_mode > 1) return { app_mode, "per-app selection" };
+    if (!client_gamepad.empty() && config::input.client_gamepad_override) {
+      return { gamepad_mode_from_preference(client_gamepad), "client selection" };
+    }
+    if (app_mode == 1) return { app_mode, "per-app selection" };
+    const int global_mode = current_global_gamepad_mode.load(std::memory_order_relaxed);
+    return { global_mode ? global_mode : gamepad_mode_from_preference(config::input.gamepad), "global selection" };
   }
 
   struct input_raw_t {
@@ -2034,12 +2030,7 @@ namespace platf {
     // Refresh once per allocation; the input packet hot path reads only the cache.
     ds5::refresh_component_availability();
     const bool ds5_available = raw->ds5_sidecar && ds5::component_available();
-    // Client-declared preference (Sunshine /launch extension) outranks the
-    // per-app and global host-side selection while client_gamepad_override is on.
-    const bool client_declared = !client_gamepad.empty() && config::input.client_gamepad_override;
-    auto gamepad_mode = selected_gamepad_mode(client_gamepad);
-    const auto per_app_override = !client_declared && current_gamepad_mode.load(std::memory_order_relaxed) != 0;
-    const char *selection_source = client_declared ? "client selection" : (per_app_override ? "per-app selection" : "global selection");
+    auto [gamepad_mode, selection_source] = selected_gamepad_mode(client_gamepad);
 
     if (gamepad_mode == 4 && !ds5_available) {
       BOOST_LOG(warning) << "DualSense emulation was requested by "sv << selection_source
@@ -2713,7 +2704,7 @@ namespace platf {
   get_capabilities(std::string_view client_gamepad) {
     platform_caps::caps_t caps = 0;
 
-    const auto selected_mode = selected_gamepad_mode(client_gamepad);
+    const auto selected_mode = selected_gamepad_mode(client_gamepad).mode;
     const auto ds5_available = ds5::refresh_component_availability();
     // 能力声明必须与可选 DS5 组件不可用时的创建前回退保持一致。
     const auto gamepad_mode = selected_mode == 4 && !ds5_available ? 1 : selected_mode;
