@@ -17,14 +17,14 @@ on:
   workflow_dispatch:
     inputs:
       publish_existing:
-        description: 'Publish verified existing Windows and Qt builds without recompiling'
+        description: 'Use existing builds when run IDs are supplied (leave both IDs blank for a fresh build)'
         type: boolean
         default: false
       host_run_id:
-        description: 'Successful Build and Release run ID (publish_existing only)'
+        description: 'Host run ID for reuse (supply both IDs)'
         type: string
       panel_run_id:
-        description: 'Successful Build Qt Packages run ID (publish_existing only)'
+        description: 'Qt panel run ID for reuse (supply both IDs)'
         type: string
       rtx_hdr:
         description: 'RTX HDR support for development branches (official master always requires ON)'
@@ -36,7 +36,7 @@ on:
           - 'OFF'
 
 concurrency:
-  group: '${{ github.workflow }}-${{ github.ref }}-${{ inputs.publish_existing && ''publish'' || ''build'' }}'
+  group: '${{ github.workflow }}-${{ github.ref }}-${{ inputs.publish_existing && (inputs.host_run_id || inputs.panel_run_id) && ''publish'' || ''build'' }}'
   cancel-in-progress: true
 
 # The pinned LizardByte release action still composes a Node.js 20 action.
@@ -47,7 +47,7 @@ env:
 jobs:
   setup_release:
     name: Setup Release
-    if: ${{ !inputs.publish_existing }}
+    if: &build_from_source ${{ !inputs.publish_existing || (!inputs.host_run_id && !inputs.panel_run_id) }}
     outputs:
       publish_upstream_release: ${{ steps.setup_release_auto.outputs.publish_release || steps.setup_release_manual.outputs.publish_release }}
       release_body: ${{ steps.filter_release_contributors.outputs.release_body || steps.setup_release_auto.outputs.release_body || steps.setup_release_manual.outputs.release_body }}
@@ -122,7 +122,7 @@ jobs:
 
   vdd_smoke:
     name: VDD helper smoke tests
-    if: ${{ !inputs.publish_existing }}
+    if: *build_from_source
     runs-on: windows-latest
     steps:
       - name: Checkout
@@ -136,7 +136,7 @@ jobs:
 
   mat_smoke:
     name: MAT software regressions
-    if: ${{ !inputs.publish_existing }}
+    if: *build_from_source
     runs-on: windows-latest
     timeout-minutes: 10
     steps:
@@ -627,7 +627,7 @@ jobs:
 
   publish_existing:
     name: Publish existing Qt builds
-    if: github.event_name == 'workflow_dispatch' && inputs.publish_existing
+    if: github.event_name == 'workflow_dispatch' && inputs.publish_existing && (inputs.host_run_id || inputs.panel_run_id)
     runs-on: ubuntu-latest
     permissions:
       contents: write
