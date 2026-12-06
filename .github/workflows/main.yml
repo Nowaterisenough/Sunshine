@@ -360,6 +360,7 @@ jobs:
           CCACHE_MAXSIZE: 2G
           CCACHE_COMPILERCHECK: content
         run: |
+          echo "::add-matcher::.github/matchers/gcc.json"
           ninja -C build
           ccache --show-stats
 
