@@ -101,21 +101,11 @@ namespace display_device {
   /**
    * @brief Remove VDD devices and non-existent devices from topology.
    * @param topology Topology to clean.
-   * @return True if any device was removed, false otherwise.
-   * @note This function will NOT remove inactive devices that can be re-enabled.
-   *       enum_available_devices() includes both active and inactive devices,
-   *       so inactive devices will be preserved in the topology.
-   *
-   * EXAMPLES:
-   * ```cpp
-   * active_topology_t topology { { "DEVICE_1" }, { "VDD_DEVICE" } };
-   * if (remove_vdd_from_topology(topology)) {
-   *   // VDD device was removed
-   * }
-   * ```
+   * @param available_devices Connected devices, including inactive outputs.
+   * @return IDs removed from the topology.
    */
   std::unordered_set<std::string>
-  remove_vdd_from_topology(active_topology_t &topology);
+  remove_vdd_from_topology(active_topology_t &topology, const device_info_map_t &available_devices);
 
   /**
    * @brief Get current topology metadata without modifying anything.

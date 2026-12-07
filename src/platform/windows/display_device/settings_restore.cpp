@@ -35,11 +35,7 @@ namespace display_device {
         return !restorable_modes.contains(entry.first);
       }) != 0;
 
-      const bool removed_primary = !data.original_primary_display.empty() && !active_ids.contains(data.original_primary_display);
-      if (removed_primary) {
-        data.original_primary_display.clear();
-      }
-      if (removed_hdr || removed_modes || removed_primary) {
+      if (removed_hdr || removed_modes) {
         BOOST_LOG(info) << "Skipping saved display settings that do not match the active display paths";
         data_modified = true;
       }
@@ -65,7 +61,20 @@ namespace display_device {
       return true;
     };
 
+    const auto restore_primary = [](const std::string &id) {
+      if (is_primary_device(id) || set_as_primary_device(id)) {
+        return true;
+      }
+      const auto devices = enum_available_devices_checked();
+      if (devices && !devices->contains(id)) {
+        BOOST_LOG(info) << "Saved primary display disconnected during restoration: " << id;
+        return true;
+      }
+      return false;
+    };
+
     if (restore_settings) {
+      const bool restore_working_layout = topology_changed && is_topology_valid(restore_topology.modified);
       if (!topology_changed) {
         // The live CCD paths can change independently through hot plug (ms-ccd-20261121, user-mode CCD).
         // QueryDisplayConfig reports them separately from possible paths (ms-querydisplayconfig-20261121, Parameters).
@@ -75,11 +84,10 @@ namespace display_device {
         }
         keep_live_settings(data, result.active_topology, data_modified);
       }
-      else if (!is_topology_valid(restore_topology.modified)) {
-        BOOST_LOG(warning) << "Modified topology invalid, skipping restoration of HDR, modes, and primary display";
+      else if (!restore_working_layout) {
+        BOOST_LOG(warning) << "Modified topology invalid, skipping restoration of HDR and display modes";
         data.original_hdr_states.clear();
         data.original_modes.clear();
-        data.original_primary_display.clear();
         data_modified = true;
       }
       else if (!switch_topology(restore_topology.modified)) {
@@ -104,10 +112,11 @@ namespace display_device {
       if (result.success) {
         restore(data.original_hdr_states, set_hdr_states, "the HDR states");
         restore(data.original_modes, set_display_modes, "the display modes");
-        if (!data.original_primary_display.empty()) {
-          BOOST_LOG(info) << "Changing back the primary device to: " << data.original_primary_display;
-          if (set_as_primary_device(data.original_primary_display)) {
-            data.original_primary_display.clear();
+        // The primary was captured on the working layout. Restore it there if active.
+        auto &primary = data.original_primary_display;
+        if (restore_working_layout && !primary.empty() && get_device_ids_from_topology(result.active_topology).contains(primary)) {
+          if (restore_primary(primary)) {
+            primary.clear();
             data_modified = true;
           }
           else {
@@ -117,22 +126,30 @@ namespace display_device {
       }
     }
 
-    if (!topology_changed) {
-      return result;
-    }
-
-    if (is_topology_valid(restore_topology.initial)) {
-      BOOST_LOG(info) << "Changing display topology back to: " << to_string(restore_topology.initial);
-      if (switch_topology(restore_topology.initial)) {
-        data_modified = true;
+    if (topology_changed) {
+      if (is_topology_valid(restore_topology.initial)) {
+        BOOST_LOG(info) << "Changing display topology back to: " << to_string(restore_topology.initial);
+        if (switch_topology(restore_topology.initial)) {
+          data_modified = true;
+        }
+        else {
+          BOOST_LOG(error) << "Failed to switch back to the initial topology!";
+          result.success = false;
+        }
       }
       else {
-        BOOST_LOG(error) << "Failed to switch back to the initial topology!";
-        result.success = false;
+        BOOST_LOG(warning) << "Initial topology invalid (VDD may have been removed), keeping current topology";
       }
     }
-    else {
-      BOOST_LOG(warning) << "Initial topology invalid (VDD may have been removed), keeping current topology";
+
+    auto &primary = data.original_primary_display;
+    if (result.success && !primary.empty()) {
+      if (get_device_ids_from_topology(result.active_topology).contains(primary) && !restore_primary(primary)) {
+        result.success = false;
+        return result;
+      }
+      primary.clear();
+      data_modified = true;
     }
 
     return result;
