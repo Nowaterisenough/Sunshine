@@ -4391,7 +4391,7 @@ namespace stream {
     auto video_config = session->config.monitor;
 #ifdef _WIN32
     // ms-wts-query-session-20261121, Remarks: retain the console/RDP distinction.
-    if ((is_running_as_system_user || !display_device::w_utils::is_any_rdp_session_active()) &&
+    if ((is_running_as_system_user || !display_device::w_utils::is_current_session_rdp()) &&
         (session->use_vdd || video_config.display_name == VDD_NAME || display_device::get_display_friendly_name(video_config.display_name) == ZAKO_NAME)) video_config.display_name = VDD_NAME;
 #endif
     video_config.perf_session_id = session->launch_session_id;

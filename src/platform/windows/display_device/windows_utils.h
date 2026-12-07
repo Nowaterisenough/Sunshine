@@ -535,17 +535,9 @@ namespace display_device::w_utils {
   bool
   togglePnpDeviceByFriendlyName(const std::string &friendlyName, const bool &stat);
 
-  /**
-   * @brief Check whether any RDP session is active.
-   * @returns True if it's detected that any RDP session is active, false otherwise.
-   *
-   * EXAMPLES:
-   * ```cpp
-   * const bool is_rdp { is_any_rdp_session_active() };
-   * ```
-   */
+  /// Queries the protocol of the Windows session hosting capture.
   bool
-  is_any_rdp_session_active();
+  is_current_session_rdp();
 
   /**
    * @brief Rotate the display to the specified angle.
