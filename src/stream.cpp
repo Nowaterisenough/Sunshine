@@ -5037,6 +5037,7 @@ namespace stream {
       session->config.audio.host_audio_enabled = std::make_shared<std::atomic_bool>(
         config.audio.flags[audio::config_t::HOST_AUDIO]);
       session->config.monitor.capture_target = std::make_shared<streaming::capture_target_t>();
+      session->config.monitor.allow_vdd_autoselect = true;
 
       session->control.connect_data = launch_session.control_connect_data;
       session->control.feedback_queue = mail->queue<platf::gamepad_feedback_msg_t>(mail::gamepad_feedback);

@@ -208,6 +208,7 @@ namespace video {
     bool pyrowave_dynamic_hdr_mapping = false;
     std::shared_ptr<streaming::bitrate_budget_t> bitrate_budget;
     std::shared_ptr<streaming::capture_target_t> capture_target;
+    bool allow_vdd_autoselect = false;  // Real streaming sessions only; never encoder probes.
     // Additional HDR payloads already selected by RTSP.
     std::uint32_t dynamic_hdr_additional_payloads = 0;
 
