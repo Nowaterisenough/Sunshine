@@ -1697,6 +1697,12 @@ namespace config {
       vars.erase(it);
     }
 
+    // State saved by other Foundation builds can coexist with this host's settings.
+    for (const auto key : { "telemetry_consent", "telemetry_errors", "guide_closed", "guide_done",
+                           "guide_finished", "guide_active", "setup_wizard_completed" }) {
+      vars.erase(key);
+    }
+
     if (sunshine.min_log_level <= 3) {
       for (auto &[var, _] : vars) {
         std::cout << "Warning: Unrecognized configurable option ["sv << var << ']' << std::endl;

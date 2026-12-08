@@ -391,3 +391,30 @@ TEST(ConfigRuntime, CalibrationSaveUnderOverrideKeepsThePersistedList) {
   ASSERT_EQ(temporary_config.parse({}), 0);
   EXPECT_EQ(nlohmann::json::parse(config::get_clients_config()), persisted);
 }
+
+TEST(ConfigRuntime, SavedTelemetryAndGuideStateAreRecognizedAtStartup) {
+  temporary_clients_config_t temporary_config;
+  const std::map<std::string, std::string> settings {
+    { "telemetry_consent", "off" },
+    { "telemetry_errors", "off" },
+    { "guide_closed", "2026.1124" },
+    { "guide_done", "intro,account" },
+    { "guide_finished", "false" },
+    { "guide_active", "phone@1795478400" },
+    { "setup_wizard_completed", "true" },
+    { "telemetry_error", "off" },  // misspelled key
+  };
+  ASSERT_TRUE(config::update_full_config(settings));
+  testing::internal::CaptureStdout();
+  const auto result = temporary_config.parse({ config::sunshine.config_file });
+  const auto output = testing::internal::GetCapturedStdout();
+  ASSERT_EQ(result, 0);
+  const auto snapshot = config::get_config_snapshot();
+  ASSERT_TRUE(snapshot);
+  EXPECT_EQ(*snapshot, settings);
+
+  for (const auto &[key, _] : settings) {
+    const auto message = "Unrecognized configurable option [" + key + "]";
+    EXPECT_EQ(output.find(message) != std::string::npos, key == "telemetry_error") << key;
+  }
+}
