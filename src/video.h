@@ -208,6 +208,8 @@ namespace video {
     bool pyrowave_dynamic_hdr_mapping = false;
     std::shared_ptr<streaming::bitrate_budget_t> bitrate_budget;
     std::shared_ptr<streaming::capture_target_t> capture_target;
+    // Additional HDR payloads already selected by RTSP.
+    std::uint32_t dynamic_hdr_additional_payloads = 0;
 
     platf::frame_pipeline_policy_t
     effective_frame_pipeline_policy() const {
@@ -659,6 +661,10 @@ namespace video {
     bool expect_failure,
     const std::optional<std::string> &probe_capture_override,
     const std::string &probe_display_name);
+
+  /// In-band dynamic HDR capabilities of the selected encoding path.
+  std::uint32_t
+  dynamic_hdr_encoder_caps(const config_t &config);
 
   /**
    * @brief Probe encoders and select the preferred encoder.
