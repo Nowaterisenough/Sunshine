@@ -177,23 +177,22 @@ namespace proc {
     return cmd_path.parent_path();
   }
 
+  std::optional<ctx_t>
+  proc_t::find_app(int app_id) const {
+    std::lock_guard lock(_lifecycle_mutex);
+    const auto id = std::to_string(app_id);
+    const auto it = std::find_if(_apps.begin(), _apps.end(), [&](const auto &app) { return app.id == id; });
+    if (it == _apps.end()) return std::nullopt;
+    return *it;
+  }
+
   int
-  proc_t::execute(int app_id, std::shared_ptr<rtsp_stream::launch_session_t> launch_session) {
+  proc_t::execute_if_idle(const ctx_t &app, std::shared_ptr<rtsp_stream::launch_session_t> launch_session) {
     std::lock_guard lifecycle(_lifecycle_mutex);
-    // Ensure starting from a clean slate
+    if (running()) return 409;
     terminate();
-
-    auto iter = std::find_if(_apps.begin(), _apps.end(), [&app_id](const auto app) {
-      return app.id == std::to_string(app_id);
-    });
-
-    if (iter == _apps.end()) {
-      BOOST_LOG(error) << "Couldn't find app with ID ["sv << app_id << ']';
-      return 404;
-    }
-
-    _app_id = app_id;
-    _app = *iter;
+    _app_id = util::from_view(app.id);
+    _app = app;
     _app_prep_begin = std::begin(_app.prep_cmds);
     _app_prep_it = _app_prep_begin;
 
@@ -340,6 +339,7 @@ namespace proc {
 
   int
   proc_t::running() {
+    std::lock_guard lock(_lifecycle_mutex);
 #ifndef _WIN32
     // On POSIX OSes, we must periodically wait for our children to avoid
     // them becoming zombies. This must be synchronized carefully with
@@ -380,6 +380,7 @@ namespace proc {
 
   bool
   proc_t::placebo_running() const {
+    std::lock_guard lock(_lifecycle_mutex);
     return placebo;
   }
 
@@ -463,6 +464,7 @@ namespace proc {
   }
   void
   proc_t::set_apps(std::vector<ctx_t> apps) {
+    std::lock_guard lock(_lifecycle_mutex);
     // Calculate uniqueEtag for the app list before moving apps
     std::string combined_info;
     for (const auto &app : apps) {

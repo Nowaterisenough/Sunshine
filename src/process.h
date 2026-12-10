@@ -88,8 +88,10 @@ namespace proc {
         _env(std::move(env)),
         _apps(std::move(apps)) {}
 
+    std::optional<ctx_t>
+    find_app(int app_id) const;
     int
-    execute(int app_id, std::shared_ptr<rtsp_stream::launch_session_t> launch_session);
+    execute_if_idle(const ctx_t &app, std::shared_ptr<rtsp_stream::launch_session_t> launch_session);
 
     /**
      * @return `_app_id` if a process is running, otherwise returns `0`
@@ -149,7 +151,7 @@ namespace proc {
         return *this;
       }
     };
-    lifecycle_mutex_t _lifecycle_mutex;
+    mutable lifecycle_mutex_t _lifecycle_mutex;
 
     int _app_id;
 

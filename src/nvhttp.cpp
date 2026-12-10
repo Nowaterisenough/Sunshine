@@ -16,6 +16,7 @@
 #include <limits>
 #include <filesystem>
 #include <memory>
+#include <mutex>
 #include <shared_mutex>
 #include <sstream>
 #include <string>
@@ -60,6 +61,7 @@
 #include "nvhttp/abr_api.h"
 #include "nvhttp/ai_api.h"
 #include "nvhttp/apps.h"
+#include "nvhttp/idle_resume.h"
 #include "nvhttp/clipboard_api.h"
 #include "nvhttp/display_control.h"
 #include "nvhttp/display_scale.h"
@@ -130,7 +132,7 @@ namespace nvhttp {
   }
 
   std::shared_ptr<rtsp_stream::launch_session_t>
-  make_launch_session(bool host_audio, const args_t &args) {
+  make_launch_session(bool host_audio, const args_t &args, const proc::ctx_t *starting_app = nullptr) {
     auto launch_session = std::make_shared<rtsp_stream::launch_session_t>();
 
     launch_session->id = ++session_id_counter;
@@ -159,7 +161,7 @@ namespace nvhttp {
     launch_session->gcmap = util::from_view(get_arg(args, "gcmap", "0"));
     launch_session->enable_hdr = util::from_view(get_arg(args, "hdrMode", "0"));
     if (launch_session->enable_hdr) {
-      if (const auto app_rtx_hdr = proc::proc.get_app_rtx_hdr_config(launch_session->appid); app_rtx_hdr && app_rtx_hdr->enabled) {
+      if (const auto app_rtx_hdr = starting_app ? starting_app->rtx_hdr : proc::proc.get_app_rtx_hdr_config(launch_session->appid); app_rtx_hdr && app_rtx_hdr->enabled) {
         launch_session->hdr_backend = image_enhancement::manager().acquire_selected(image_enhancement::backend_capability_e::hdr);
         if (launch_session->hdr_backend && launch_session->hdr_backend->id == image_enhancement::NVIDIA_RTX_VIDEO_BACKEND) {
           launch_session->synthetic_hdr = *app_rtx_hdr;
@@ -179,7 +181,7 @@ namespace nvhttp {
     }
     // Explicit per-app on/off settings take precedence; inherit uses the saved
     // stream defaults. The overlay processing scale is currently global.
-    if (const auto app_dlssnr = proc::proc.get_app_dlssnr_config(launch_session->appid)) {
+    if (const auto app_dlssnr = starting_app ? starting_app->dlssnr : proc::proc.get_app_dlssnr_config(launch_session->appid)) {
       launch_session->dlssnr_params = *app_dlssnr;
     }
     if (launch_session->dlssnr_params.enabled) {
@@ -536,37 +538,19 @@ namespace nvhttp {
     response->write(data.str());
   }
 
-  void
-  launch(bool &host_audio, resp_https_t response, req_https_t request) {
-    print_req<SunshineHTTPS>(request);
+  static std::mutex stream_start_mutex;
 
-    print_request_ip<SunshineHTTPS>(request, "Launch request");
-
-    pt::ptree tree;
-    bool need_to_restore_display_state { false };
-    auto g = util::fail_guard([&]() {
-      std::ostringstream data;
-
-      if (tree.empty()) {
-        BOOST_LOG(error) << EMPTY_PROPERTY_TREE_ERROR_MSG;
-      }
-
-      pt::write_xml(data, tree);
-      response->write(data.str());
-      response->close_connection_after_response = true;
-
-      if (need_to_restore_display_state) {
-        display_device::session_t::get().restore_state();
-      }
-    });
-
-    auto args = request->parse_query_string();
+  static void
+  start_app_locked(bool &host_audio, const req_https_t &request, const args_t &args, pt::ptree &tree,
+                   bool &need_to_restore_display_state, bool idle_resume) {
+    const char *result_node = idle_resume ? "resume" : "gamesession";
+    const char *result_path = idle_resume ? "root.resume" : "root.gamesession";
     if (
       args.find("rikey"s) == std::end(args) ||
       args.find("rikeyid"s) == std::end(args) ||
-      args.find("localAudioPlayMode"s) == std::end(args) ||
+      (!idle_resume && args.find("localAudioPlayMode"s) == std::end(args)) ||
       args.find("appid"s) == std::end(args)) {
-      tree.put("root.resume", 0);
+      tree.put(result_path, 0);
       tree.put("root.<xmlattr>.status_code", 400);
       tree.put("root.<xmlattr>.status_message", "Missing a required launch parameter");
 
@@ -577,7 +561,7 @@ namespace nvhttp {
 
     auto current_appid = proc::proc.running();
     if (current_appid > 0) {
-      tree.put("root.resume", 0);
+      tree.put(result_path, 0);
       tree.put("root.<xmlattr>.status_code", 400);
       tree.put("root.<xmlattr>.status_message", "An app is already running on this host");
 
@@ -586,18 +570,21 @@ namespace nvhttp {
 
     // Early validation of AppID to prevent starting VDD or other expensive operations
     // if the requested app does not exist.
-    if (proc::proc.get_app_name(appid).empty()) {
-      tree.put("root.resume", 0);
+    const auto app = proc::proc.find_app(appid);
+    if (!app || app->name.empty()) {
+      tree.put(result_path, 0);
       tree.put("root.<xmlattr>.status_code", 404);
       tree.put("root.<xmlattr>.status_message", "App not found");
       BOOST_LOG(error) << "Launch couldn't find app with ID ["sv << appid << ']';
       return;
     }
 
-    host_audio = util::from_view(get_arg(args, "localAudioPlayMode"));
-    const auto launch_session = make_launch_session(host_audio, args);
+    if (const auto audio = find_arg(args, "localAudioPlayMode")) {
+      host_audio = util::from_view(*audio);
+    }
+    const auto launch_session = make_launch_session(host_audio, args, &*app);
     if (!launch_session) {
-      tree.put("root.resume", 0);
+      tree.put(result_path, 0);
       tree.put("root.<xmlattr>.status_code", 500);
       tree.put("root.<xmlattr>.status_message", "Failed to generate launch session credentials");
       return;
@@ -631,7 +618,7 @@ namespace nvhttp {
       need_to_restore_display_state = true;
 
       if (!stream_start::prepare_display_and_probe_encoders(tree, *launch_session, true)) {
-        tree.put("root.gamesession", 0);
+        tree.put(result_path, 0);
 
         return;
       }
@@ -643,7 +630,7 @@ namespace nvhttp {
 
       tree.put("root.<xmlattr>.status_code", 403);
       tree.put("root.<xmlattr>.status_message", "Encryption is mandatory for this host but unsupported by the client");
-      tree.put("root.gamesession", 0);
+      tree.put(result_path, 0);
 
       return;
     }
@@ -655,18 +642,25 @@ namespace nvhttp {
     }
 #endif
 
+    if (idle_resume && !is_client_enabled(client_cert_uuid)) {
+      tree.put("root.<xmlattr>.status_code", 403);
+      tree.put("root.<xmlattr>.status_message", "Client disabled or unpaired");
+      tree.put(result_path, 0);
+      return;
+    }
+
     if (appid > 0) {
-      auto err = proc::proc.execute(appid, launch_session);
+      auto err = proc::proc.execute_if_idle(*app, launch_session);
       if (err) {
         tree.put("root.<xmlattr>.status_code", err);
         tree.put("root.<xmlattr>.status_message", "Failed to start the specified application");
-        tree.put("root.gamesession", 0);
+        tree.put(result_path, 0);
 
         return;
       }
     }
 
-    if (!register_launch_ticket(tree, launch_session, "gamesession")) {
+    if (!register_launch_ticket(tree, launch_session, result_node)) {
       // The application was started solely for this launch request. Roll it
       // back if the bounded ticket registry cannot publish the handshake.
       if (appid > 0 && proc::proc.running() == appid) {
@@ -679,7 +673,7 @@ namespace nvhttp {
     tree.put("root.sessionUrl0", launch_session->rtsp_url_scheme +
                                    net::addr_to_url_escaped_string(request->local_endpoint().address()) + ':' +
                                    std::to_string(net::map_port(rtsp_stream::RTSP_SETUP_PORT)));
-    tree.put("root.gamesession", 1);
+    tree.put(result_path, 1);
 
     try {
       std::map<std::string, std::string> extra_data {
@@ -699,7 +693,7 @@ namespace nvhttp {
         .client_name = launch_session->client_name,
         .client_ip = net::addr_to_normalized_string(request->remote_endpoint().address()),
         .server_ip = net::addr_to_normalized_string(request->local_endpoint().address()),
-        .app_name = proc::proc.get_app_name(appid),
+        .app_name = app->name,
         .app_id = appid,
         .session_id = std::to_string(launch_session->id),
         .extra_data = std::move(extra_data) });
@@ -713,7 +707,36 @@ namespace nvhttp {
   }
 
   void
+  launch(bool &host_audio, resp_https_t response, req_https_t request) {
+    std::lock_guard start_lock { stream_start_mutex };
+    print_req<SunshineHTTPS>(request);
+
+    print_request_ip<SunshineHTTPS>(request, "Launch request");
+
+    pt::ptree tree;
+    bool need_to_restore_display_state { false };
+    auto g = util::fail_guard([&]() {
+      std::ostringstream data;
+
+      if (tree.empty()) {
+        BOOST_LOG(error) << EMPTY_PROPERTY_TREE_ERROR_MSG;
+      }
+
+      pt::write_xml(data, tree);
+      response->write(data.str());
+      response->close_connection_after_response = true;
+
+      if (need_to_restore_display_state) {
+        display_device::session_t::get().restore_state();
+      }
+    });
+
+    start_app_locked(host_audio, request, request->parse_query_string(), tree, need_to_restore_display_state, false);
+  }
+
+  void
   resume(bool &host_audio, resp_https_t response, req_https_t request) {
+    std::lock_guard start_lock { stream_start_mutex };
     print_req<SunshineHTTPS>(request);
 
     print_request_ip<SunshineHTTPS>(request, "Resume request");
@@ -742,23 +765,6 @@ namespace nvhttp {
       }
     });
 
-    auto current_appid = proc::proc.running();
-    if (current_appid == 0) {
-      tree.put("root.resume", 0);
-      stream_start::set_sunshine_error(
-        tree,
-        503,
-        "There is no running app to resume. Start the app again from the client.",
-        "NO_APP_TO_RESUME",
-        "The previous session is no longer active or was already stopped.",
-        "relaunch_app_from_client",
-        "session",
-        "resume",
-        true);
-
-      return;
-    }
-
     auto args = request->parse_query_string();
     if (
       args.find("rikey"s) == std::end(args) ||
@@ -767,6 +773,39 @@ namespace nvhttp {
       tree.put("root.<xmlattr>.status_code", 400);
       tree.put("root.<xmlattr>.status_message", "Missing a required resume parameter");
 
+      return;
+    }
+
+    const auto current_appid = proc::proc.running();
+    if (current_appid == 0) {
+      const auto requested = find_arg(args, "appid");
+      if (!requested) {
+        tree.put("root.resume", 0);
+        stream_start::set_sunshine_error(tree, 503, "There is no running app to resume. Start the app again from the client.",
+          "NO_APP_TO_RESUME", "The previous session is no longer active or was already stopped.", "relaunch_app_from_client", "session", "resume", true);
+        return;
+      }
+      const auto id = idle_resume::parse_app_id(*requested);
+      if (args.count("appid") != 1 || !id) {
+        tree.put("root.resume", 0);
+        tree.put("root.<xmlattr>.status_code", 400);
+        tree.put("root.<xmlattr>.status_message", "Invalid appid");
+        return;
+      }
+      if (!is_client_enabled(get_client_cert_uuid_from_request(request))) {
+        tree.put("root.resume", 0);
+        tree.put("root.<xmlattr>.status_code", 403);
+        tree.put("root.<xmlattr>.status_message", "Client disabled or unpaired");
+        return;
+      }
+      if (rtsp_stream::session_starting_or_active()) {
+        tree.put("root.resume", 0);
+        tree.put("root.<xmlattr>.status_code", 409);
+        tree.put("root.<xmlattr>.status_message", "Another streaming session is starting or active");
+        return;
+      }
+      args.find("appid")->second = std::to_string(*id);
+      start_app_locked(host_audio, request, args, tree, need_to_restore_display_state, true);
       return;
     }
 
