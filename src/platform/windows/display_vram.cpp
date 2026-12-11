@@ -242,6 +242,8 @@ namespace platf::dxgi {
   blob_t convert_yuv420_p010_cs_hybrid_log_gamma_hlsl;
   blob_t convert_yuv420_p010_cs_perceptual_quantizer_hdr_analysis_hlsl;
   blob_t convert_yuv420_p010_cs_hybrid_log_gamma_hdr_analysis_hlsl;
+  blob_t convert_yuv420_p010_cs_perceptual_quantizer_hdr_analysis_2x2_hlsl;
+  blob_t convert_yuv420_p010_cs_hybrid_log_gamma_hdr_analysis_2x2_hlsl;
   blob_t convert_yuv420_nv12_cs_passthrough_hlsl;
   blob_t convert_yuv420_nv12_cs_linear_hlsl;
   blob_t convert_yuv420_p010_cs_perceptual_quantizer_scaled_hlsl;
@@ -2854,6 +2856,7 @@ namespace platf::dxgi {
       };
 
       bool any_cs_created = false;
+      bool hdr_analysis_2x2 = false;
       if (is_p010) {
         if (is_scaled) {
           auto &blob = use_pq ? convert_yuv420_p010_cs_perceptual_quantizer_scaled_hlsl
@@ -2870,10 +2873,19 @@ namespace platf::dxgi {
                               : convert_yuv420_p010_cs_hybrid_log_gamma_hlsl;
           any_cs_created = make_cs(blob.get(), cs_p010);
           if (hdr_analysis_enabled) {
-            auto &analysis_blob = use_pq ?
-                                    convert_yuv420_p010_cs_perceptual_quantizer_hdr_analysis_hlsl :
-                                    convert_yuv420_p010_cs_hybrid_log_gamma_hdr_analysis_hlsl;
-            make_cs(analysis_blob.get(), cs_p010_hdr_analysis);
+            if (active_w == static_cast<int>(hdr_analysis_width * 2) &&
+                active_h == static_cast<int>(hdr_analysis_height * 2)) {
+              auto &analysis_blob = use_pq ?
+                                      convert_yuv420_p010_cs_perceptual_quantizer_hdr_analysis_2x2_hlsl :
+                                      convert_yuv420_p010_cs_hybrid_log_gamma_hdr_analysis_2x2_hlsl;
+              hdr_analysis_2x2 = make_cs(analysis_blob.get(), cs_p010_hdr_analysis);
+            }
+            if (!hdr_analysis_2x2) {
+              auto &analysis_blob = use_pq ?
+                                      convert_yuv420_p010_cs_perceptual_quantizer_hdr_analysis_hlsl :
+                                      convert_yuv420_p010_cs_hybrid_log_gamma_hdr_analysis_hlsl;
+              make_cs(analysis_blob.get(), cs_p010_hdr_analysis);
+            }
           }
         }
       } else {
@@ -2974,7 +2986,8 @@ namespace platf::dxgi {
         if (SUCCEEDED(snapshot_status)) {
           hdr_analysis_snapshot_enabled = true;
           BOOST_LOG(info) << "HDR analysis cell statistics fused into P010 conversion at "
-                          << hdr_analysis_width << "x" << hdr_analysis_height;
+                          << hdr_analysis_width << "x" << hdr_analysis_height
+                          << (hdr_analysis_2x2 ? " (2x2 cells)" : "");
         } else {
           hdr_analysis_snapshot_tex.reset();
           hdr_analysis_snapshot_srv.reset();
@@ -4870,6 +4883,22 @@ namespace platf::dxgi {
     if (!convert_yuv420_p010_cs_perceptual_quantizer_hdr_analysis_hlsl ||
         !convert_yuv420_p010_cs_hybrid_log_gamma_hdr_analysis_hlsl) {
       BOOST_LOG(warning) << "Failed to compile HDR analysis snapshot compute shader, full-resolution analysis copy fallback will be used";
+    }
+
+    const D3D_SHADER_MACRO hdr_analysis_2x2_defines[] = {
+      { "HDR_ANALYSIS_SNAPSHOT", "1" },
+      { "HDR_ANALYSIS_2X2", "1" },
+      { nullptr, nullptr },
+    };
+    convert_yuv420_p010_cs_perceptual_quantizer_hdr_analysis_2x2_hlsl = compile_compute_shader(
+      SUNSHINE_SHADERS_DIR "/convert_yuv420_p010_cs_perceptual_quantizer.hlsl",
+      hdr_analysis_2x2_defines);
+    convert_yuv420_p010_cs_hybrid_log_gamma_hdr_analysis_2x2_hlsl = compile_compute_shader(
+      SUNSHINE_SHADERS_DIR "/convert_yuv420_p010_cs_hybrid_log_gamma.hlsl",
+      hdr_analysis_2x2_defines);
+    if (!convert_yuv420_p010_cs_perceptual_quantizer_hdr_analysis_2x2_hlsl ||
+        !convert_yuv420_p010_cs_hybrid_log_gamma_hdr_analysis_2x2_hlsl) {
+      BOOST_LOG(warning) << "Failed to compile 2x2 HDR analysis snapshot compute shader, generic analysis fallback will be used";
     }
 
     // Compile SDR RGB->NV12 compute shaders (Phase 2 fast path; non-fatal if fails).
