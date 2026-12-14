@@ -30,6 +30,7 @@ extern "C" {
 // lib includes
 #include "cbs.h"
 #include "config.h"
+#include "streaming/display_mode_gate.h"
 #include "streaming/perf_recorder.h"
 #include "display_device/display_device.h"
 #include "globals.h"
@@ -2159,6 +2160,7 @@ namespace video {
             disp.reset();
 
             // Refresh display names since a display removal might have caused the reinitialization
+            streaming::display_mode_gate.wait_before_enumeration();
             refresh_displays(encoder.platform_formats->dev_type, display_names, display_p);
 
             // Process any pending display switch with the new list of displays
@@ -4030,6 +4032,7 @@ namespace video {
 
     while (encode_session_ctx_queue.running()) {
       // Refresh display names since a display removal might have caused the reinitialization
+      streaming::display_mode_gate.wait_before_enumeration();
       refresh_displays(encoder.platform_formats->dev_type, display_names, display_p);
 
       // Process any pending display switch with the new list of displays
@@ -4315,6 +4318,9 @@ namespace video {
     // Track display dimensions for resolution change detection
     int last_display_width = 0;
     int last_display_height = 0;
+    auto mode_generation = streaming::display_mode_gate.generation();
+    const auto negotiated_width = config.width;
+    const auto negotiated_height = config.height;
 
     // Track initial scale ratio (encoding resolution / display resolution)
     // Used to maintain consistent scaling when display resolution changes
@@ -4351,10 +4357,18 @@ namespace video {
         return std::max(64, (static_cast<int>(dimension * scale) + 1) & ~1);
       };
 
-      // Initialize cached display dimensions on first iteration
-      if (last_display_width == 0 && last_display_height == 0) {
+      // The lock-screen mode (often 800x600) was temporary. Recompute scaling
+      // from the stream size instead of magnifying the new desktop.
+      const auto generation = streaming::display_mode_gate.generation();
+      const bool first_display = last_display_width == 0 && last_display_height == 0;
+      const bool resized = !is_window_capture && (current_width != last_display_width || current_height != last_display_height);
+      const bool reset_scale = mode_generation != generation && resized && config::video.dynamic_resolution_follow_display;
+      mode_generation = generation;
+      if (first_display || reset_scale) {
         last_display_width = current_width;
         last_display_height = current_height;
+        config.width = negotiated_width;
+        config.height = negotiated_height;
 
         // Check if display orientation matches client request
         const bool display_is_portrait = (current_height > current_width);
@@ -4390,8 +4404,7 @@ namespace video {
           idr_events->raise(true);
         }
       }
-      else if (!is_window_capture &&
-               (current_width != last_display_width || current_height != last_display_height)) {
+      else if (resized) {
         const bool is_rotation = (last_display_width == current_height && last_display_height == current_width);
 
         BOOST_LOG(info) << "Display resolution changed: "

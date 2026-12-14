@@ -66,6 +66,9 @@ namespace rtsp_stream {
 
     // Shared with the active stream after RTSP allocation; released on failure/expiry.
     std::shared_ptr<void> nvidia_vsync_lease;
+    // One per launch, even when the same client reconnects. Deferred display
+    // requests observe this weakly across the RTSP handoff to the video stream.
+    std::shared_ptr<std::atomic_bool> display_request_alive = std::make_shared<std::atomic_bool>(true);
 
     bool host_audio;
     std::string unique_id;

@@ -715,6 +715,7 @@ namespace stream {
 
     std::uint32_t launch_session_id;
     std::shared_ptr<void> nvidia_vsync_lease;
+    std::shared_ptr<std::atomic_bool> display_request_alive;
 
     // 保存 launch_session 的关键字段，用于动态参数更新
     bool enable_sops { false };
@@ -2057,6 +2058,7 @@ namespace stream {
       // 注意：必须按照结构体声明顺序初始化字段
       rtsp_stream::launch_session_t temp_launch_session {};
       temp_launch_session.id = session->launch_session_id;
+      temp_launch_session.display_request_alive = session->display_request_alive;
       temp_launch_session.client_cert_uuid = session->client_cert_uuid;
       temp_launch_session.client_name = session->client_name;
       temp_launch_session.width = new_width;
@@ -4546,6 +4548,7 @@ namespace stream {
       if (!session.lifecycle.request_stop(reason)) {
         return;
       }
+      session.display_request_alive->store(false);
 
       BOOST_LOG(info) << "Stopping streaming session "sv << session.launch_session_id
                       << " [client_uuid="sv << session.client_cert_uuid
@@ -4893,6 +4896,7 @@ namespace stream {
 
       session->shutdown_event = mail->event<bool>(mail::shutdown);
       session->launch_session_id = launch_session.id;
+      session->display_request_alive = launch_session.display_request_alive;
       session->nvidia_vsync_lease = launch_session.nvidia_vsync_lease;
       session->created_at_ms = steady_now_ms();
 

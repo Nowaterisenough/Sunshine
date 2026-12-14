@@ -105,7 +105,7 @@ namespace display_device {
    * @return IDs removed from the topology.
    */
   std::unordered_set<std::string>
-  remove_vdd_from_topology(active_topology_t &topology, const device_info_map_t &available_devices);
+  remove_vdd_from_topology(active_topology_t &topology, const device_info_map_t &available_devices, bool keep_vdd);
 
   /**
    * @brief Get current topology metadata without modifying anything.

@@ -206,13 +206,13 @@ namespace display_device {
   }  // namespace
 
   std::unordered_set<std::string>
-  remove_vdd_from_topology(active_topology_t &topology, const device_info_map_t &available_devices) {
+  remove_vdd_from_topology(active_topology_t &topology, const device_info_map_t &available_devices, bool keep_vdd) {
     std::unordered_set<std::string> removed_device_ids;
     for (auto &group : topology) {
       auto new_end = std::remove_if(group.begin(), group.end(),
-        [&removed_device_ids, &available_devices](const std::string &device_id) {
+        [&removed_device_ids, &available_devices, keep_vdd](const std::string &device_id) {
           const auto device = available_devices.find(device_id);
-          if (device == available_devices.end() || device->second.friendly_name == ZAKO_NAME) {
+          if (device == available_devices.end() || (!keep_vdd && device->second.friendly_name == ZAKO_NAME)) {
             BOOST_LOG(debug) << "Removing disconnected or virtual display from topology: " << device_id;
             removed_device_ids.insert(device_id);  // Track removed ID
             return true;
