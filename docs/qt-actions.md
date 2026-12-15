@@ -63,7 +63,9 @@ fork 和手动构建使用运行编号生成版本信息，不需要上游 `setu
 
 fork 的 `Build and Release` 会复用 `Build Qt Packages`，等待完整 Windows 包、Windows/macOS 面板以及主机测试全部通过后发布。**`master` 发布正式 Release 并标记 Latest；开发分支的手动构建发布预发布版，不占用 Latest。** PR 只构建和测试，不发布。发布使用当前仓库的 `GITHUB_TOKEN`，无需配置 `GH_BOT_TOKEN`。
 
-Release 同时包含完整 Windows 安装器、便携包、可选 DualSense 组件、Windows 独立面板和 **macOS ARM64 独立面板**，另附统一的 `SHA256SUMS.txt` 和 `release-build-info.json`。Windows 独立面板的 Release 文件名使用 `win-x64`，避免旧更新器把含 `Windows` 的面板 ZIP 误当成完整安装器。
+Release 同时包含完整 Windows 安装器、便携包、可选 DualSense 组件、Windows 独立面板和 **macOS ARM64 独立面板**，另附统一的 `SHA256SUMS.txt`、`release-build-info.json` 和 `changelog.json`。Windows 独立面板的 Release 文件名使用 `win-x64`，避免旧更新器把含 `Windows` 的面板 ZIP 误当成完整安装器。
+
+发布脚本以实际主机构建提交为上界，沿 Git 第一父提交链选取已发布的 Qt 标签。草稿、与提交不符的标签及旁支标签不作为边界。每版变更按提交标题分类，最近 101 个版本写入 `changelog.json`，并在计算统一校验清单之前加入发布目录。GitHub 正文展示本版变更，安装包表格单独放在「安装包说明」下。跨运行复用制品时，还会核对 `components/updates` 和 `tools/release` 的源码是否一致。
 
 **macOS ARM64 包目前只包含 Qt 界面，不包含串流内核。完整 macOS 串流主机版尚未完成。** Release 标题和说明会明确产品范围及签名／公证状态。正式 Release 表示 GitHub 发布渠道；不会将未签名文件宣称为已签名。
 

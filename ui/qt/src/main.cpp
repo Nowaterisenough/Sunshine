@@ -86,6 +86,7 @@ int main(int argc, char *argv[]) {
     parser.addOption({"pairing-screenshot", "Save the automatic pairing popup for verification.", "path"});
     parser.addOption({"quit-after", "Exit after N milliseconds (UI smoke tests).", "milliseconds"});
     parser.addOption({"smoke-test", "Use isolated temporary settings and IPC for UI tests."});
+    parser.addOption({"notes-range", "Show bundled release notes in smoke tests.", "count"});
     parser.addOption({"size", "Initial window size, for example 820x580.", "size"});
     parser.addOption({"dark", "Start with the dark theme (visual verification)."});
     parser.addOption({"light", "Start with the light theme (visual verification)."});
@@ -131,7 +132,9 @@ int main(int argc, char *argv[]) {
 #endif
     SunshineClient client;
     PairingController pairing;
-    UpdateController updates;
+    auto updateEnvironment = UpdateController::environment();
+    if (parser.isSet("smoke-test")) updateEnvironment.cachePath = testProfile.path() + "/updates";
+    UpdateController updates(updateEnvironment, nullptr);
     if (parser.isSet("port")) client.setPort(parser.value("port").toInt());
     QQmlApplicationEngine engine;
     const bool trayAvailable = QSystemTrayIcon::isSystemTrayAvailable();
@@ -265,6 +268,11 @@ int main(int argc, char *argv[]) {
     client.startPolling();
     pairing.start(client.port());
     if (!parser.isSet("smoke-test")) updates.start();
+    else if (parser.isSet("notes-range")) {
+        const int count = parser.value("notes-range").toInt();
+        if (!QList<int>{0, 10, 20, 50, 100}.contains(count)) return 7;
+        window->setProperty("previewRange", count);
+    }
 
     if (parser.isSet("screenshot")) {
         const QString path = parser.value("screenshot");

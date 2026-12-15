@@ -17,6 +17,10 @@ on:
           - macos-26
   pull_request:
     paths:
+      - 'components/updates/**'
+      - 'tools/release/**'
+      - 'scripts/publish-qt-release.py'
+      - 'tests/tools/test_qt_release.py'
       - 'ui/qt/**'
       - 'assets/brand/**'
       - 'tools/brand-icons/**'
@@ -32,6 +36,10 @@ on:
     branches-ignore:
       - master
     paths:
+      - 'components/updates/**'
+      - 'tools/release/**'
+      - 'scripts/publish-qt-release.py'
+      - 'tests/tools/test_qt_release.py'
       - 'ui/qt/**'
       - 'assets/brand/**'
       - 'tools/brand-icons/**'
@@ -76,6 +84,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          fetch-depth: 0
           persist-credentials: false
       - name: Select macOS verification build
         id: macos
@@ -106,7 +115,9 @@ jobs:
           aqtsource: git+https://github.com/miurahr/aqtinstall.git@076e1659807d0b362a3ed684d54c2e9c775eb9c7
           cache: true
       - name: Test package architecture validation
-        run: python -m unittest discover -s tests/tools -p test_qt_package.py
+        run: |
+          python -m unittest discover -s tests/tools -p test_qt_package.py
+          python -m unittest discover -s tests/tools -p test_qt_release.py
       - name: Configure Windows panel
         if: runner.os == 'Windows'
         run: cmake -S ui/qt -B build/panel -G "Visual Studio 17 2022" -A x64 -DSUNSHINE_QT_TESTS=ON

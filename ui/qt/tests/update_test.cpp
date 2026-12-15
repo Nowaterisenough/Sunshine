@@ -106,6 +106,141 @@ private slots:
         QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, root.path());
     }
     void init() { QSettings().clear(); opened = 0; installed = false; launchSuccess = true; }
+    void hashHistoryUsesChainNotLexicalOrder() {
+        const QString middle = "qt-ffffffffffff";
+        const QString base = "qt-" + currentCommit.left(12);
+        const updates::History rows{
+            {tag, {{"fix", "qt-ui", "same"}, {"other", "build", "packaging"}}, middle},
+            {middle, {{"fix", "hdr", "same"}, {"feature", "input", "new"}}, base},
+            {base, {{"fix", "audio", "already installed"}}, {}}
+        };
+        const auto history = panel_history::decode(updates::serialize(rows), tag);
+        QCOMPARE(history.size(), 3);
+        const auto selected = panel_history::view(history, base, 0, true, false, {});
+        QCOMPARE(selected["count"].toInt(), 2);
+        QCOMPARE(selected["from"].toString(), middle);
+        QCOMPARE(selected["secondary"].toInt(), 1);
+        const auto items = selected["rows"].toList();
+        QCOMPARE(items.size(), 4);
+        QCOMPARE(items[1].toMap()["title"].toString(), "new");
+        QCOMPARE(items.last().toMap()["version"].toString(), tag);
+        QCOMPARE(panel_history::view(history, "", 10, false, true, {})["count"].toInt(), 3);
+        const auto partial = panel_history::view(history, "qt-cccccccccccc", 0, true, false, {});
+        QVERIFY(partial["unknownBase"].toBool());
+        QCOMPARE(partial["count"].toInt(), 1);
+        QVERIFY(panel_history::decode(updates::serialize(rows), base).isEmpty());
+        auto broken = rows;
+        broken[1].previous = tag;
+        QVERIFY(panel_history::decode(updates::serialize(broken), tag).isEmpty());
+        QVERIFY(panel_history::legacy(base, QStringLiteral("Qt 6.12 原生界面正式版，下载文件")).changes.isEmpty());
+        QCOMPARE(panel_history::legacy(tag, QStringLiteral("## 新功能\n- 配对\n## 安装包说明\n- zip")).changes.size(), 1);
+    }
+    void notesFromVerifiedAssetCacheAndFailure() {
+        Network net;
+        auto env = environment();
+        const auto base = "qt-" + currentCommit.left(12);
+        const auto bytes = updates::serialize({{tag, {{"feature", "hdr", "new feature"}}, base},
+                                               {base, {{"fix", "input", "old fix"}}, {}}});
+        auto metadata = release();
+        auto notes = asset("changelog.json");
+        notes["size"] = bytes.size();
+        notes["digest"] = "sha256:" + QString::fromLatin1(QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex());
+        metadata["assets"] = QJsonArray{asset(installer), notes};
+        net.releases = {metadata};
+        UpdateController controller(env, &net);
+        controller.check(); QTRY_COMPARE(controller.state(), "available");
+        net.overrides.enqueue({bytes});
+        controller.loadNotes(false, false);
+        QTRY_VERIFY(!controller.notesLoading());
+        QCOMPARE(net.calls.size(), 3);
+        QCOMPARE(net.calls.last().url().fileName(), "changelog.json");
+        QVERIFY(controller.notesError().isEmpty());
+        auto view = [&] { return controller.notesView(0, false, false, {}); };
+        QCOMPARE(view()["rows"].toList().last().toMap()["title"].toString(), "new feature");
+        controller.loadNotes(false, false);
+        QCOMPARE(net.calls.size(), 3);
+        net.overrides.enqueue({QByteArray(bytes.size(), 'x')});
+        controller.loadNotes(false, true); QTRY_VERIFY(!controller.notesLoading());
+        QVERIFY(!controller.notesError().isEmpty());
+        QCOMPARE(view()["rows"].toList().last().toMap()["title"].toString(), "new feature");
+        QCOMPARE(controller.state(), "available");
+        QCOMPARE(controller.packageName(), installer);
+        net.overrides.enqueue({bytes, 200, QNetworkReply::NoError, 60});
+        controller.loadNotes(false, true);
+        controller.setChannel("stable");
+        QTest::qWait(100);
+        QVERIFY(!controller.available());
+        QVERIFY(!controller.notesLoading());
+        QCOMPARE(opened, 0);
+    }
+    void upgradeNotesShownOnceAndOnlyOnTheReleaseLine() {
+        Network net;
+        auto env = environment();
+        env.commit = nextCommit;
+        const auto base = "qt-" + currentCommit.left(12);
+        QVERIFY(QDir().mkpath(env.cachePath + '/' + tag));
+        QFile file(env.cachePath + '/' + tag + "/changelog.json");
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(updates::serialize({{tag, {{"feature", "hdr", "new feature"}}, base}}));
+        file.close();
+        QSettings().setValue("updates/lastVersion", base);
+        UpdateController controller(env, &net);
+        controller.setAutoCheck(false);
+        controller.setNotesWhen("after");
+        controller.start();
+        QVERIFY(controller.takeAutomaticNotes());
+        QVERIFY(!controller.takeAutomaticNotes());
+        UpdateController same(env, &net);
+        same.start();
+        QVERIFY(!same.takeAutomaticNotes());
+        QSettings().setValue("updates/lastVersion", "qt-dddddddddddd");
+        UpdateController unrelated(env, &net);
+        unrelated.start();
+        QVERIFY(!unrelated.takeAutomaticNotes());
+        QVERIFY(net.calls.isEmpty());
+    }
+    void dailyIsAPublishedStableSnapshot() {
+        Network net;
+        UpdateController controller(environment(), &net);
+        controller.setChannel("daily");
+        controller.check(); QTRY_COMPARE(controller.state(), "current");
+        auto candidate = release();
+        candidate["prerelease"] = false;
+        candidate["published_at"] = "2020-01-01T12:00:00Z";
+        net.releases = {candidate};
+        controller.check(); QTRY_COMPARE(controller.state(), "available");
+        UpdateController restored(environment(), &net);
+        QCOMPARE(restored.channel(), "daily");
+        QVERIFY(!restored.includePrerelease());
+    }
+    void doesNotRepeatBeforeDialogAndHonorsQuietDay() {
+        Network net;
+        auto env = environment();
+        env.commit = nextCommit;
+        const auto base = "qt-" + currentCommit.left(12);
+        QVERIFY(QDir().mkpath(env.cachePath + '/' + tag));
+        QFile file(env.cachePath + '/' + tag + "/changelog.json");
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(updates::serialize({{tag, {{"fix", "hdr", "new fix"}}, base}}));
+        file.close();
+        QSettings settings;
+        settings.setValue("updates/autoCheck", false);
+        settings.setValue("updates/lastVersion", base);
+        settings.setValue("updates/confirmed", tag);
+        UpdateController confirmed(env, &net);
+        confirmed.start();
+        QVERIFY(!confirmed.takeAutomaticNotes());
+        QVERIFY(!settings.contains("updates/confirmed"));
+        for (const auto &when : {"off", "after", "before"}) {
+            settings.setValue("updates/lastVersion", base);
+            UpdateController controller(env, &net);
+            controller.setNotesWhen(when);
+            controller.quietToday(controller.notesWhen() == "after");
+            controller.start();
+            QCOMPARE(controller.takeAutomaticNotes(), controller.notesWhen() == "before");
+        }
+        QVERIFY(net.calls.isEmpty());
+    }
     void selectsOnlyTheCorrectPackage_data() {
         QTest::addColumn<int>("kind"); QTest::addColumn<QString>("name");
         QTest::newRow("installed") << int(UpdateController::Package::WindowsInstaller) << installer;

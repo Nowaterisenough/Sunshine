@@ -2,6 +2,8 @@ import importlib.util
 import contextlib
 import io
 import json
+import os
+import subprocess
 from pathlib import Path
 import tempfile
 import unittest
@@ -15,6 +17,52 @@ spec.loader.exec_module(release)
 
 
 class ReleaseValidationTest(unittest.TestCase):
+    def test_history_pinned_to_actual_host_and_published_ancestors(self):
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(self.folder)
+
+        def git(*args):
+            return subprocess.check_output(["git", *args], text=True).strip()
+
+        def commit(message):
+            git("commit", "--allow-empty", "-m", message)
+            sha = git("rev-parse", "HEAD")
+            tag = "qt-" + sha[:12]
+            git("tag", tag)
+            return sha, tag
+
+        git("init", "-q", "-b", "master")
+        git("config", "user.name", "Test")
+        git("config", "user.email", "test@example.com")
+        git("commit", "--allow-empty", "-m", "feat: unrelated upstream")
+        source = Path("ui/qt/src/main.cpp")
+        source.parent.mkdir(parents=True)
+        source.write_text("int main() {}")
+        git("add", str(source))
+        initial, first = commit("feat(qt-ui): first panel")
+        git("checkout", "-qb", "preview")
+        _, other = commit("feat: unrelated branch")
+        git("checkout", "-q", "master")
+        _, draft = commit("fix(hdr): unshipped fix")
+        _, second = commit("fix(hdr): unshipped fix")
+        sha, latest = commit("perf(input): less copying")
+        _, future = commit("feat: not in build")
+        with patch.object(release, "api", return_value=[
+            {"tag_name": t, "draft": t == draft} for t in (first, other, draft, second, latest, future, "v1.0")
+        ]):
+            tags = release.published_qt_tags("owner/project")
+        self.assertNotIn(draft, tags)
+        self.assertNotIn("v1.0", tags)
+        feed = release.qt_notes.build(sha, tags)
+        self.assertEqual(feed["schema"], 1)
+        rows = feed["releases"]
+        self.assertEqual([r["version"] for r in rows], [latest, second, first])
+        self.assertEqual([r["previous"] for r in rows], [second, first, ""])
+        self.assertEqual([len(r["changes"]) for r in rows], [1, 1, 1])
+        self.assertEqual(rows[1]["changes"][0]["scope"], "hdr")
+        self.assertIn("## 性能改进", release.qt_notes.markdown(rows[0]))
+        self.assertEqual(release.qt_notes.build(initial)["releases"][0]["version"], first)
+
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)

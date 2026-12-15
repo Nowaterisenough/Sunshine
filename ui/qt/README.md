@@ -176,8 +176,9 @@ checks, interval, channel, and automatic download. Preferences persist locally.
 
 The updater reads the latest 100 GitHub releases from
 `Nowaterisenough/Sunshine`, accepting published `qt-<commit>` releases only.
-The default channel includes prereleases (the fork's Qt releases currently use
-that channel). Stable-only mode never falls back to legacy upstream builds.
+The default channel includes prereleases. Daily picks the latest stable build
+published by the last 20:00 UTC cutoff. Stable keeps the latest published
+non-preview Qt release. Neither falls back to legacy upstream builds.
 Git ancestry comparison prevents downgrade or switching to an unrelated branch.
 The panel embeds its own source commit, rather than comparing the connected
 host's version string or a constant `1.0.0`.
@@ -191,7 +192,9 @@ host's version string or a constant `1.0.0`.
 
 Automatic checks default to once at startup and every hour; intervals are
 30 minutes, 1 hour, 6 hours, and 24 hours. Automatic downloading is **off** by
-default. No mode installs automatically or interrupts streaming without an
+default. Timer-driven downloads are spaced at least 24 hours apart, and
+cancelling one leaves that version for a manual retry. Matching cached packages
+are checked again. No mode installs automatically or interrupts streaming without an
 explicit installation confirmation. ZIP packages do not perform installer
 cleanup or in-place replacement, and the macOS package remains panel-only.
 
@@ -203,6 +206,33 @@ GitHub SHA-256 digest is required. Downloads stream to an atomic cache file,
 check size and hash, and are checked again before opening. Cancellation,
 network failures, insufficient disk space, and failed elevation leave a
 retryable state. No executable is run by the update tests.
+
+### Release notes
+
+Settings > About opens the native Qt Quick release dialog. The default range
+shows changes after the installed build up to the pending release. With no
+pending release it shows the last upgrade, or just the installed version.
+The other ranges include the current release and up to 10, 20, 50 or 100
+predecessors. Change descriptions are plain text. The panel groups repeated
+entries under the newest matching tag and prioritizes the local platform,
+panel and encoder. Documentation and maintenance changes can be expanded.
+
+The [shared notes generator](../../tools/release/notes_feed.py) emits the
+same schema-1 JSON used by JX3DPS, 7ZipContext and HomeNet. The
+[Qt adapter](../../tools/release/qt_notes.py) uses the actual host commit
+and published ancestors. Builds with Python and Git embed a local snapshot.
+The [panel history adapter](src/panel_history.cpp) checks the linked
+`previous` values. A missing boundary shows only the target with an explanation.
+No lexical hash ordering or timestamp comparison is used to infer ancestry.
+The updater checks the digest of a pending release's `changelog.json`,
+persists a valid copy and falls back to its Markdown body if necessary.
+Package selection is independent of this display-only feed.
+
+The shared [Qt component](../../components/updates/README.md) includes two
+host-independent extensions for non-numeric versions. The panel provides
+its own QML view to match its theme. To inspect embedded notes without
+enabling online update checks, run the test binary with
+`--smoke-test --page 5 --notes-range 10 --screenshot history.png --quit-after 2600`.
 
 ## Verification
 

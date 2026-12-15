@@ -11,6 +11,8 @@ endif()
 qt_standard_project_setup(REQUIRES 6.12)
 add_compile_options($<$<CXX_COMPILER_ID:MSVC>:/utf-8>)
 option(SUNSHINE_QT_TESTS "Build native panel contract tests" ON)
+get_filename_component(_repo "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
+add_subdirectory("${_repo}/components/updates" "${CMAKE_CURRENT_BINARY_DIR}/updates" EXCLUDE_FROM_ALL)
 
 qt_add_library(sunshine_panel_client STATIC src/sunshine_client.cpp src/sunshine_client.h
     src/pairing_controller.cpp src/pairing_controller.h src/local_https.h)
@@ -38,8 +40,9 @@ if(GIT_FOUND)
     endforeach()
 endif()
 configure_file(src/build_info.h.in generated/build_info.h @ONLY)
-qt_add_library(sunshine_panel_updates STATIC src/update_controller.cpp src/update_controller.h)
-target_link_libraries(sunshine_panel_updates PUBLIC Qt6::Core Qt6::Network Qt6::Gui)
+qt_add_library(sunshine_panel_updates STATIC src/update_controller.cpp src/update_controller.h
+    src/panel_history.cpp src/panel_history.h)
+target_link_libraries(sunshine_panel_updates PUBLIC Qt6::Core Qt6::Network Qt6::Gui ReleaseFeed)
 target_include_directories(sunshine_panel_updates PUBLIC src PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
 target_compile_features(sunshine_panel_updates PUBLIC cxx_std_20)
 if(WIN32)
@@ -47,6 +50,22 @@ if(WIN32)
 endif()
 
 qt_add_executable(sunshine-gui WIN32 MACOSX_BUNDLE src/main.cpp)
+find_package(Python3 QUIET COMPONENTS Interpreter)
+if(Python3_Interpreter_FOUND AND PANEL_COMMIT)
+    set(_history "${CMAKE_CURRENT_BINARY_DIR}/generated/changelog.json")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+        "${_repo}/tools/release/qt_notes.py" "${_repo}/tools/release/notes_feed.py")
+    execute_process(
+        COMMAND "${Python3_EXECUTABLE}" -B tools/release/qt_notes.py --commit "${PANEL_COMMIT}" --output "${_history}"
+        WORKING_DIRECTORY "${_repo}" RESULT_VARIABLE _generated)
+    if(_generated EQUAL 0)
+        qt_add_resources(sunshine-gui panel_history PREFIX "/updates"
+            BASE "${CMAKE_CURRENT_BINARY_DIR}/generated" FILES "${_history}")
+    else()
+        message(WARNING "Offline history unavailable. The panel will use published notes.")
+    endif()
+endif()
+install(FILES "${_repo}/components/updates/LICENSE" DESTINATION licenses RENAME JX3DPS-MIT.txt COMPONENT gui)
 target_link_libraries(sunshine-gui PRIVATE sunshine_panel_client sunshine_panel_updates Qt6::Quick Qt6::QuickControls2 Qt6::Widgets Qt6::Svg)
 get_filename_component(_panel_brand "${CMAKE_CURRENT_SOURCE_DIR}/../../assets/brand" ABSOLUTE)
 qt_add_resources(sunshine-gui panel_brand PREFIX "/brand" BASE "${_panel_brand}"
@@ -81,6 +100,7 @@ qt_add_qml_module(sunshine-gui
         qml/SectionTitle.qml qml/Field.qml qml/Choice.qml qml/Toggle.qml qml/LineIcon.qml
         qml/HomePage.qml qml/AppsPage.qml qml/ClientsPage.qml
         qml/SettingsPage.qml qml/LogsPage.qml qml/ConnectionPage.qml qml/AboutPage.qml qml/PairingWindow.qml
+        qml/ReleaseNotesDialog.qml
     RESOURCES assets/sunshine-mark.svg assets/sunshine-mark-light.svg assets/sunshine-tray.svg)
 
 if(WIN32)
@@ -131,6 +151,9 @@ install(SCRIPT "${_panel_deploy}" COMPONENT gui)
 if(SUNSHINE_QT_TESTS)
     find_package(Qt6 6.12 REQUIRED COMPONENTS Test)
     enable_testing()
+    qt_add_executable(panel_release_tests "${_repo}/components/updates/tests/update_tests.cpp")
+    target_link_libraries(panel_release_tests PRIVATE ReleaseWidgets Qt6::Test)
+    add_test(NAME panel_release_components COMMAND panel_release_tests -platform offscreen)
     qt_add_executable(panel_client_tests tests/client_test.cpp)
     target_link_libraries(panel_client_tests PRIVATE sunshine_panel_client Qt6::Test)
     add_test(NAME panel_client_contract COMMAND panel_client_tests)

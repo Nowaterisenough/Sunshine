@@ -9,8 +9,13 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import zipfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools" / "release"))
+import qt_notes
+import notes_feed
 
 
 def gh(*args):
@@ -68,6 +73,20 @@ def find_release(repository, tag):
                 return item
         if len(releases) < 100:
             return None
+        page += 1
+
+
+def published_qt_tags(repository):
+    # A tag can exist before its draft has finished uploading. Only published
+    # releases are boundaries; the source graph determines their order.
+    page, tags = 1, set()
+    while True:
+        releases = api(f"repos/{repository}/releases?per_page=100&page={page}")
+        for item in releases:
+            if not item["draft"] and qt_notes.TAG.fullmatch(item["tag_name"]):
+                tags.add(item["tag_name"])
+        if len(releases) < 100:
+            return tags
         page += 1
 
 
@@ -155,7 +174,7 @@ def main():
     validate_run(panel, repository, branch, panel_paths, current_run)
     for commit in (host["head_sha"], panel["head_sha"]):
         subprocess.run(["git", "merge-base", "--is-ancestor", commit, "HEAD"], check=True)
-    inputs = ["ui/qt", "CMakeLists.txt", "CMakePresets.json", "cmake/prep/ui_options.cmake",
+    inputs = ["ui/qt", "components/updates", "tools/release", "CMakeLists.txt", "CMakePresets.json", "cmake/prep/ui_options.cmake",
               "scripts/package-qt-panel.py", "LICENSE"]
     changed = subprocess.check_output(["git", "diff", "--name-only", panel["head_sha"], host["head_sha"], "--", *inputs], text=True)
     if changed.strip():
@@ -188,6 +207,8 @@ def main():
                     "macos_arm64_includes_streaming_host": False, "rtx_video_hdr_adapter": rtx_hdr,
                     "panels": panels}
         (output / "release-build-info.json").write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
+        history = qt_notes.build(host["head_sha"], published_qt_tags(repository))
+        notes_feed.write(output / "changelog.json", history)
         sums = "".join(f"{digest(path)}  {path.name}\n" for path in sorted(output.iterdir()))
         (output / "SHA256SUMS.txt").write_text(sums, encoding="utf-8")
         assets = sorted(output.iterdir())
@@ -196,7 +217,10 @@ def main():
         rtx = "包含" if rtx_hdr else "未包含"
         channel = "正式版" if args.stable else "预览版"
         title = f"Sunshine Qt 6.12{' ' + channel if args.stable else ' Preview'} ({host['created_at'][:10]}, {host['head_sha'][:7]})"
-        notes.write_text(f"""Qt 6.12 原生界面{channel}，默认关闭旧 Web/Tauri 界面和 AI 功能。
+        notes.write_text(qt_notes.markdown(history["releases"][0]) + f"""
+## 安装包说明
+
+Qt 6.12 原生界面{channel}，默认关闭旧 Web/Tauri 界面和 AI 功能。
 
 | 下载文件 | 内容 |
 | --- | --- |

@@ -163,6 +163,7 @@ jobs:
         with:
           ref: ${{ github.sha }}
           submodules: recursive
+          fetch-depth: 0
         env:
           GIT_CONFIG_COUNT: '1'
           GIT_CONFIG_KEY_0: core.longpaths

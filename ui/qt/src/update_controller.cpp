@@ -1,10 +1,14 @@
 #include "update_controller.h"
 #include "build_info.h"
+#include "archive_download.h"
+#include "github_feed.h"
 
 #include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDesktopServices>
 #include <QDir>
+#include <QElapsedTimer>
+#include <QLocale>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -67,10 +71,18 @@ UpdateController::UpdateController(Environment environment, QNetworkAccessManage
     m_autoDownload = settings.value("updates/autoDownload", false).toBool();
     m_showButton = settings.value("updates/showButton", true).toBool();
     m_includePrerelease = settings.value("updates/includePrerelease", true).toBool();
+    m_channel = settings.value("updates/channel", m_includePrerelease ? "every" : "stable").toString();
+    if (m_channel != "every" && m_channel != "daily" && m_channel != "stable") m_channel = "every";
+    m_includePrerelease = m_channel == "every";
+    m_notesWhen = settings.value("updates/when", "before").toString();
+    if (m_notesWhen != "after" && m_notesWhen != "off") m_notesWhen = "before";
+    m_installed = panel_history::read(":/updates/changelog.json", currentTag());
+    if (m_installed.isEmpty() && !currentTag().isEmpty())
+        m_installed = panel_history::read(notesCache(currentTag()), currentTag());
     m_intervalMinutes = settings.value("updates/intervalMinutes", 60).toInt();
     if (!QList<int>{30, 60, 360, 1440}.contains(m_intervalMinutes)) m_intervalMinutes = 60;
     m_lastChecked = settings.value("updates/lastChecked").toString();
-    connect(&m_timer, &QTimer::timeout, this, &UpdateController::check);
+    connect(&m_timer, &QTimer::timeout, this, [this] { checkRelease(true); });
 }
 
 QString UpdateController::currentVersion() const {
@@ -98,16 +110,30 @@ void UpdateController::savePreferences() {
     settings.setValue("updates/autoDownload", m_autoDownload);
     settings.setValue("updates/showButton", m_showButton);
     settings.setValue("updates/includePrerelease", m_includePrerelease);
+    settings.setValue("updates/channel", m_channel);
+    settings.setValue("updates/when", m_notesWhen);
     settings.setValue("updates/intervalMinutes", m_intervalMinutes);
-    if (m_autoCheck) m_timer.start(m_intervalMinutes * 60000); else m_timer.stop();
+    if (m_started && m_autoCheck) m_timer.start(m_intervalMinutes * 60000); else m_timer.stop();
     emit preferencesChanged();
 }
 void UpdateController::setAutoCheck(bool value) { m_autoCheck = value; savePreferences(); }
 void UpdateController::setAutoDownload(bool value) { m_autoDownload = value; savePreferences(); }
 void UpdateController::setShowButton(bool value) { m_showButton = value; savePreferences(); }
 void UpdateController::setIncludePrerelease(bool value) {
+    setChannel(value ? "every" : "stable");
+}
+void UpdateController::setNotesWhen(const QString &value) {
+    if (value != "before" && value != "after" && value != "off") return;
+    m_notesWhen = value;
+    savePreferences();
+}
+void UpdateController::setChannel(const QString &value) {
+    if (value == m_channel || (value != "daily" && value != "every" && value != "stable")) return;
     if (busy()) cancel();
-    m_includePrerelease = value; m_available = false; m_asset = {}; m_release = {};
+    m_channel = value;
+    m_includePrerelease = value == "every";
+    m_available = false; m_asset = {}; m_release = {};
+    resetNotes();
     savePreferences(); status("idle", tr("更新渠道已切换，请检查更新"));
 }
 void UpdateController::setIntervalMinutes(int value) {
@@ -115,9 +141,20 @@ void UpdateController::setIntervalMinutes(int value) {
     m_intervalMinutes = value; savePreferences();
 }
 void UpdateController::start() {
+    if (m_started) return;
+    m_started = true;
+    const auto tag = currentTag();
+    if (!tag.isEmpty()) {
+        QSettings settings;
+        const auto last = settings.value("updates/lastVersion").toString();
+        const bool upgrade = last != tag && panel_history::contains(m_installed, last);
+        m_session = updates::Session::record(settings, tag, QDate::currentDate(), upgrade,
+                                             settings.value("updates/confirmed").toString() == tag);
+        if (m_session.showOnce) QTimer::singleShot(500, this, &UpdateController::automaticNotesPending);
+    }
     if (!m_autoCheck) return;
     m_timer.start(m_intervalMinutes * 60000);
-    QTimer::singleShot(5000, this, [this] { if (m_autoCheck) check(); });
+    QTimer::singleShot(5000, this, [this] { if (m_autoCheck && m_state == "idle") checkRelease(true); });
 }
 
 bool UpdateController::trustedUrl(const QUrl &url) {
@@ -146,7 +183,7 @@ QJsonObject UpdateController::selectAsset(const QJsonArray &assets, Package pack
     return found;
 }
 
-QNetworkReply *UpdateController::get(const QUrl &url, int timeout) {
+QNetworkReply *UpdateController::get(const QUrl &url, int timeout, bool notes) {
     QNetworkRequest request(url);
     request.setRawHeader("User-Agent", "Sunshine-Qt-Panel");
     request.setRawHeader("Accept", "application/vnd.github+json");
@@ -158,7 +195,8 @@ QNetworkReply *UpdateController::get(const QUrl &url, int timeout) {
     connect(reply, &QNetworkReply::redirected, reply, [reply](const QUrl &redirect) {
         if (trustedUrl(redirect)) reply->redirectAllowed(); else reply->abort();
     });
-    m_reply = reply;
+    if (notes) m_notesReply = reply;
+    else m_reply = reply;
     return reply;
 }
 
@@ -183,8 +221,14 @@ void UpdateController::fetch(const QUrl &url, std::function<void(const QByteArra
 }
 
 void UpdateController::check() {
-    if (busy() || m_state == "ready") return;
+    checkRelease(false);
+}
+
+void UpdateController::checkRelease(bool automatic) {
+    if (busy() || m_state == "ready" || notesLoading()) return;
+    m_automaticCheck = automatic;
     ++m_generation; m_available = false; m_release = {}; m_asset = {};
+    resetNotes();
     status("checking", tr("正在检查更新…"));
     if (m_environment.package == Package::Unsupported) { status("error", packageDescription()); return; }
     if (m_environment.commit.isEmpty() || !m_environment.commitTime.isValid()) {
@@ -194,11 +238,14 @@ void UpdateController::check() {
         const auto document = QJsonDocument::fromJson(bytes);
         if (!document.isArray()) { status("error", tr("更新服务器返回了无效数据")); return; }
         QList<QJsonObject> releases;
+        const auto cutoff = m_channel == "daily" ? updates::GitHubFeed::cutoff("daily", QDateTime::currentDateTimeUtc()) : QDateTime{};
         for (const auto &value : document.array()) {
             const auto release = value.toObject();
             if (release.value("draft").toBool() || (!m_includePrerelease && release.value("prerelease").toBool())) continue;
+            const auto published = QDateTime::fromString(release.value("published_at").toString(), Qt::ISODate);
+            if (cutoff.isValid() && (!published.isValid() || published > cutoff)) continue;
             const auto tag = release.value("tag_name").toString();
-            if (!QRegularExpression("^qt-[0-9a-f]{12}$").match(tag).hasMatch()) continue;
+            if (!panel_history::validTag(tag)) continue;
             releases.append(release);
         }
         std::sort(releases.begin(), releases.end(), [](const auto &a, const auto &b) {
@@ -235,8 +282,20 @@ void UpdateController::inspectRelease(const QJsonObject &release) {
             m_asset = {}; status("error", tr("此版本缺少匹配的安装包或 SHA-256 校验信息")); return;
         }
         m_available = true;
+        m_pending = {panel_history::legacy(tag, releaseNotes())};
+        m_downloadPath = m_environment.cachePath + "/" + tag + "/" + packageName();
+        m_digest = QByteArray::fromHex(m_asset.value("digest").toString().mid(7).toLatin1());
+        if (verifiedFile()) {
+            m_progress = 1;
+            status("ready", tr("已下载，SHA-256 校验通过"));
+            return;
+        }
         status("available", tr("有新版本可用"));
-        if (m_autoDownload) download();
+        const QSettings settings;
+        const bool due = updates::Session::downloadDue(settings.value("updates/fetchedAt").toDateTime(),
+                                                        QDateTime::currentDateTimeUtc());
+        if (m_autoDownload && (!m_automaticCheck || (due && settings.value("updates/cancelled").toString() != tag)))
+            download();
     });
 }
 
@@ -244,29 +303,36 @@ void UpdateController::download() {
     if (!m_available || busy() || m_state == "ready") return;
     const auto folder = m_environment.cachePath + "/" + latestVersion();
     if (!QDir().mkpath(folder)) { status("error", tr("无法创建更新下载目录")); return; }
-    m_downloadPath = folder + "/" + packageName();
-    m_digest = QByteArray::fromHex(m_asset.value("digest").toString().mid(7).toLatin1());
     if (verifiedFile()) { m_progress = 1; status("ready", tr("下载完成，SHA-256 校验通过")); return; }
     m_file = std::make_unique<QSaveFile>(m_downloadPath);
     if (!m_file->open(QIODevice::WriteOnly)) { status("error", tr("无法写入下载文件")); return; }
-    m_bytes = 0; m_progress = 0;
+    m_bytes = 0; m_progress = 0; m_transferRate.clear();
     status("downloading", tr("正在下载更新…"));
     const int generation = ++m_generation;
     auto hash = std::make_shared<QCryptographicHash>(QCryptographicHash::Sha256);
     auto *reply = get(QUrl(m_asset.value("browser_download_url").toString()), 60000);
-    connect(reply, &QIODevice::readyRead, this, [this, reply, hash, generation] {
+    QElapsedTimer elapsed;
+    elapsed.start();
+    const auto consume = [this, reply, hash, generation, elapsed] {
         if (generation != m_generation) return;
+        if (!reply->bytesAvailable()) return;
         const auto bytes = reply->readAll();
         m_bytes += bytes.size();
         if (m_bytes > m_asset.value("size").toInteger() || m_file->write(bytes) != bytes.size()) {
-            reply->abort(); return;
+            m_bytes = -1;
+            if (!reply->isFinished()) reply->abort();
+            return;
         }
         hash->addData(bytes);
         m_progress = double(m_bytes) / double(m_asset.value("size").toInteger());
+        m_transferRate = QLocale().formattedDataSize(m_bytes * 1000 / qMax<qint64>(1, elapsed.elapsed())) + "/s";
         emit changed();
-    });
-    connect(reply, &QNetworkReply::finished, this, [this, reply, hash, generation] {
+    };
+    connect(reply, &QIODevice::readyRead, this, consume);
+    connect(reply, &QNetworkReply::finished, this, [this, reply, hash, generation, consume] {
         reply->deleteLater();
+        if (generation != m_generation) return;
+        consume();
         if (generation != m_generation) return;
         m_reply.clear();
         const bool valid = reply->error() == QNetworkReply::NoError &&
@@ -277,19 +343,21 @@ void UpdateController::download() {
             status("error", tr("下载失败或校验不通过，请重试")); return;
         }
         m_file.reset(); m_progress = 1;
+        QSettings settings;
+        settings.setValue("updates/fetchedAt", QDateTime::currentDateTimeUtc());
+        settings.remove("updates/cancelled");
         status("ready", tr("下载完成，SHA-256 校验通过"));
     });
 }
 
 bool UpdateController::verifiedFile() const {
-    QFile file(m_downloadPath);
-    if (!file.open(QIODevice::ReadOnly) || file.size() != m_asset.value("size").toInteger()) return false;
-    QCryptographicHash hash(QCryptographicHash::Sha256);
-    return hash.addData(&file) && hash.result() == m_digest;
+    return !QFileInfo(m_downloadPath).isSymLink() &&
+        updates::ArchiveDownload::matches(m_downloadPath, m_asset.value("size").toInteger(), m_digest.toHex());
 }
 
 void UpdateController::cancel() {
     if (!busy()) return;
+    if (m_state == "downloading") QSettings().setValue("updates/cancelled", latestVersion());
     ++m_generation;
     if (m_reply) { m_reply->abort(); m_reply.clear(); }
     if (m_file) { m_file->cancelWriting(); m_file.reset(); }
@@ -303,10 +371,135 @@ void UpdateController::openDownloaded() {
     if (!m_environment.openPackage || !m_environment.openPackage(m_downloadPath, canInstall())) {
         status("ready", tr("未能打开更新包，或已取消系统授权；可以重试")); return;
     }
-    if (canInstall()) emit installerStarted();
+    if (canInstall()) {
+        QSettings().setValue("updates/confirmed", latestVersion());
+        emit installerStarted();
+    }
 }
 
 void UpdateController::openRelease() {
     const auto url = m_release.value("html_url").toString();
     QDesktopServices::openUrl(QUrl(url.startsWith(releasePrefix + "tag/qt-") && trustedUrl(QUrl(url)) ? url : releasePrefix));
+}
+
+QString UpdateController::currentTag() const {
+    const auto tag = "qt-" + m_environment.commit.left(12);
+    return panel_history::validTag(tag) ? tag : QString{};
+}
+
+QString UpdateController::notesCache(const QString &tag) const {
+    return m_environment.cachePath + "/" + tag + "/changelog.json";
+}
+
+void UpdateController::resetNotes() {
+    if (auto *reply = m_notesReply.data()) {
+        m_notesReply.clear();
+        reply->abort();
+    }
+    m_pending.clear();
+    m_notesError.clear();
+    emit notesChanged();
+}
+
+bool UpdateController::takeAutomaticNotes() {
+    if (!m_session.showOnce || m_notesWhen == "off") return false;
+    m_session.showOnce = false;
+    return !notesView(0, true, false, {}).value("rows").toList().isEmpty();
+}
+
+void UpdateController::quietToday(bool quiet) {
+    if (quiet) QSettings().setValue("updates/quietDay", QDate::currentDate());
+    else QSettings().remove("updates/quietDay");
+}
+
+void UpdateController::openNotesPage(const QString &tag) {
+    const bool published = panel_history::validTag(tag) && (tag == latestVersion() || tag != currentTag());
+    QDesktopServices::openUrl(QUrl(published ? releasePrefix + "tag/" + tag : releasePrefix));
+}
+
+QVariantMap UpdateController::notesView(int before, bool installedOnly, bool expanded, const QStringList &interests) const {
+    const bool pending = m_available && !installedOnly && !before;
+    return panel_history::view(pending ? m_pending : m_installed, pending ? currentTag() : m_session.after,
+                               qBound(0, before, 100), pending, expanded, interests);
+}
+
+void UpdateController::loadNotes(bool installedOnly, bool refresh) {
+    // Log requests have an independent reply and never change the selected package.
+    const bool pending = !installedOnly && m_available;
+    const auto tag = pending ? latestVersion() : currentTag();
+    if (!panel_history::validTag(tag)) return;
+    if (auto *old = m_notesReply.data()) {
+        m_notesReply.clear();
+        old->abort();
+    }
+    m_notesError.clear();
+    if (!pending && !refresh && !m_installed.isEmpty()) {
+        emit notesChanged();
+        return;
+    }
+    const QUrl url(releasePrefix + "download/" + tag + "/changelog.json");
+    QByteArray digest;
+    if (pending) {
+        const auto assets = m_release.value("assets").toArray();
+        for (const auto &item : assets) {
+            const auto a = item.toObject();
+            if (a.value("name") != "changelog.json") continue;
+            const auto hash = a.value("digest").toString();
+            if (!digest.isEmpty() || a.value("browser_download_url").toString() != url.toString() ||
+                !validDigest(hash) || a.value("size").toInteger() <= 0 || a.value("size").toInteger() > 4 * 1024 * 1024) {
+                m_notesError = tr("日志附件信息无效，已保留发行说明");
+                emit notesChanged();
+                return;
+            }
+            digest = hash.mid(7).toLatin1();
+        }
+        if (digest.isEmpty()) {
+            // Legacy releases have a body but no structured asset.
+            emit notesChanged();
+            return;
+        }
+    }
+    const auto cache = notesCache(tag);
+    if (!refresh && !digest.isEmpty()) {
+        QFile file(cache);
+        if (file.open(QIODevice::ReadOnly) && file.size() <= 4 * 1024 * 1024) {
+            const auto bytes = file.readAll();
+            if (QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex() == digest) {
+                auto history = panel_history::decode(bytes, tag);
+                if (!history.isEmpty()) {
+                    m_pending = std::move(history);
+                    emit notesChanged();
+                    return;
+                }
+            }
+        }
+    }
+    auto *reply = get(url, 15000, true);
+    auto bytes = std::make_shared<QByteArray>();
+    connect(reply, &QIODevice::readyRead, this, [reply, bytes] {
+        bytes->append(reply->readAll());
+        if (bytes->size() > 4 * 1024 * 1024) reply->abort();
+    });
+    connect(reply, &QNetworkReply::finished, this, [this, reply, bytes, pending, tag, cache, digest] {
+        reply->deleteLater();
+        if (reply != m_notesReply) return;
+        m_notesReply.clear();
+        updates::History history;
+        if (reply->error() == QNetworkReply::NoError && reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() == 200) {
+            bytes->append(reply->readAll());
+            if (bytes->size() <= 4 * 1024 * 1024 && (digest.isEmpty() ||
+                QCryptographicHash::hash(*bytes, QCryptographicHash::Sha256).toHex() == digest))
+                history = panel_history::decode(*bytes, tag);
+        }
+        if (history.isEmpty()) {
+            m_notesError = tr("无法读取完整的更新记录");
+        } else {
+            (pending ? m_pending : m_installed) = std::move(history);
+            QDir().mkpath(QFileInfo(cache).absolutePath());
+            QSaveFile out(cache);
+            if (out.open(QIODevice::WriteOnly) && out.write(*bytes) == bytes->size()) out.commit();
+        }
+        emit notesChanged();
+    });
+    emit notesChanged();
 }

@@ -11,6 +11,7 @@ Item {
     readonly property int navigationY: macControls ? 12 : 40
     signal navigate(int page)
     signal refresh()
+    signal showUpdate()
     height: macControls ? 51 : 78
     MouseArea {
         property point dragOrigin
@@ -111,7 +112,7 @@ Item {
             visible: updates.showButton && updates.available
             primary: true; text: updates.state === "downloading" ? Math.round(updates.progress * 100) + "%" : qsTr("更新"); symbol: "update"
             Accessible.name: qsTr("软件更新")
-            onClicked: chrome.navigate(5)
+            onClicked: chrome.showUpdate()
         }
         PanelButton { subtle: true; symbol: "refresh"; Accessible.name: qsTr("刷新"); ToolTip.visible: hovered; ToolTip.text: qsTr("刷新"); onClicked: chrome.refresh() }
         PanelButton { subtle: ![3,5,6].includes(chrome.currentPage); symbol: "connection"; implicitWidth: 28; Accessible.name: qsTr("设置"); ToolTip.visible: hovered; ToolTip.text: qsTr("设置"); onClicked: chrome.navigate(3) }

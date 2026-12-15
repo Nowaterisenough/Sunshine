@@ -117,6 +117,8 @@ def main():
             cases += [("compact", 3, ["--size", "820x580"]), ("dark", 0, ["--dark"]), ("setup", 6, [])]
             cases += [("light", 0, ["--light"]), ("compact-apps", 1, ["--size", "720x520"])]
             cases += [("compact-updates", 5, ["--size", "720x520"]), ("light-updates", 5, ["--light"])]
+            cases += [("notes", 5, ["--notes-range", "0"]),
+                      ("history", 5, ["--size", "720x520", "--light", "--notes-range", "10"])]
             if os.name == "nt":
                 cases += [("windows-reference", 0, ["--size", "820x608"])]
             for name, page, extra in cases:

@@ -7,6 +7,7 @@ ColumnLayout {
     required property var host
     required property var updates
     signal themeSelected(bool dark)
+    signal showNotes(string mode)
     spacing: 12
     SettingGroup {
         SettingCard {
@@ -18,12 +19,20 @@ ColumnLayout {
                 visible: updates.state !== "ready" && updates.state !== "downloading"
                 text: updates.state === "checking" ? qsTr("检查中…") : updates.available ? qsTr("下载更新") : qsTr("检查更新")
                 subtle: !updates.available; primary: updates.available; enabled: !updates.busy
-                onClicked: updates.available ? updates.download() : updates.check()
+                onClicked: {
+                    if (!updates.available) updates.check()
+                    else if (updates.notesWhen === "before") page.showNotes("download")
+                    else updates.download()
+                }
             }
             PanelButton {
                 visible: updates.state === "ready"
                 text: updates.canInstall ? qsTr("安装更新") : qsTr("打开下载目录"); primary: true
-                onClicked: updates.canInstall ? installation.open() : updates.openDownloaded()
+                onClicked: {
+                    if (!updates.canInstall) updates.openDownloaded()
+                    else if (updates.notesWhen === "before") page.showNotes("install")
+                    else installation.open()
+                }
             }
             PanelButton { visible: updates.busy; text: qsTr("取消"); subtle: true; onClicked: updates.cancel() }
         }
@@ -31,7 +40,7 @@ ColumnLayout {
             visible: updates.available
             grouped: true; title: updates.latestVersion
             description: updates.packageDescription
-            PanelText { visible: updates.state === "downloading"; text: Math.round(updates.progress * 100) + "%"; color: Theme.secondary; font.pixelSize: 13 }
+            PanelText { visible: updates.state === "downloading"; text: updates.transferRate + "  " + Math.round(updates.progress * 100) + "%"; color: Theme.secondary; font.pixelSize: 13 }
             ProgressBar {
                 visible: updates.state === "downloading"
                 value: updates.progress; implicitWidth: page.width < 800 ? 100 : 160
@@ -41,7 +50,15 @@ ColumnLayout {
         }
         SettingCard {
             grouped: true; title: qsTr("更新内容"); description: updates.lastChecked ? qsTr("上次检查：%1").arg(updates.lastChecked) : qsTr("查看新版本的更新说明")
-            PanelButton { text: qsTr("打开"); subtle: true; onClicked: updates.releaseNotes ? notes.open() : updates.openRelease() }
+            PanelButton { text: qsTr("打开"); subtle: true; onClicked: page.showNotes("browse") }
+        }
+        SettingCard {
+            grouped: true; title: qsTr("何时显示更新内容"); description: qsTr("关闭后仍可手动查看，安装前仍需确认")
+            SegmentedControl {
+                model: [qsTr("更新前"), qsTr("更新后"), qsTr("关闭")]
+                currentIndex: ["before", "after", "off"].indexOf(updates.notesWhen)
+                onActivated: function(index) { updates.notesWhen = ["before", "after", "off"][index] }
+            }
         }
         SettingCard {
             grouped: true; title: qsTr("更新按钮"); description: qsTr("有新版本时显示在顶栏")
@@ -56,11 +73,16 @@ ColumnLayout {
             SegmentedControl { enabled: updates.autoCheck; model: [qsTr("30 分钟"), qsTr("1 小时"), qsTr("6 小时"), qsTr("24 小时")]; currentIndex: [30, 60, 360, 1440].indexOf(updates.intervalMinutes); onActivated: function(index) { updates.intervalMinutes = [30, 60, 360, 1440][index] } }
         }
         SettingCard {
-            grouped: true; title: qsTr("更新渠道"); description: qsTr("每个版本包含 Qt 预发布版本")
-            SegmentedControl { enabled: !updates.busy; model: [qsTr("每个版本"), qsTr("稳定版")]; currentIndex: updates.includePrerelease ? 0 : 1; onActivated: function(index) { updates.includePrerelease = index === 0 } }
+            grouped: true; title: qsTr("更新渠道"); description: qsTr("每个版本含预发布，其他渠道只选正式版")
+            SegmentedControl {
+                enabled: !updates.busy
+                model: [qsTr("每个版本"), qsTr("每日版"), qsTr("稳定版")]
+                currentIndex: ["every", "daily", "stable"].indexOf(updates.channel)
+                onActivated: function(index) { updates.channel = ["every", "daily", "stable"][index] }
+            }
         }
         SettingCard {
-            grouped: true; last: true; title: qsTr("自动下载更新"); description: qsTr("发现新版本后下载，安装前仍需手动确认")
+            grouped: true; last: true; title: qsTr("自动下载更新"); description: qsTr("后台每 24 小时最多下载一次，安装前仍需确认")
             SegmentedControl { model: [qsTr("关闭"), qsTr("开启")]; currentIndex: updates.autoDownload ? 1 : 0; onActivated: function(index) { updates.autoDownload = index === 1 } }
         }
     }
@@ -92,20 +114,6 @@ ColumnLayout {
         footer: DialogActions {
             PanelButton { text: qsTr("稍后"); onClicked: installation.close() }
             PanelButton { text: qsTr("继续安装"); primary: true; onClicked: { installation.close(); updates.openDownloaded() } }
-        }
-    }
-    PanelDialog {
-        id: notes
-        parent: Overlay.overlay; anchors.centerIn: parent
-        width: Math.min(680, parent.width - 40); height: Math.min(480, parent.height - 60)
-        modal: true; title: qsTr("更新内容")
-        contentItem: ScrollView {
-            clip: true
-            PanelText { width: notes.availableWidth; text: updates.releaseNotes; color: Theme.secondary; font.pixelSize: 14; wrapMode: Text.Wrap }
-        }
-        footer: DialogActions {
-            PanelButton { text: qsTr("发布页"); subtle: true; onClicked: updates.openRelease() }
-            PanelButton { text: qsTr("关闭"); onClicked: notes.close() }
         }
     }
 }

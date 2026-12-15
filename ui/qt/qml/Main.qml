@@ -14,6 +14,14 @@ ApplicationWindow {
     property int initialPage: 0
     property int settingsCategory: 0
     property int pageIndex: initialPage
+    property int previewRange: -1
+    onPreviewRangeChanged: if (previewRange >= 0) releaseNotes.present("browse", previewRange)
+    function showUpgradeOnce() {
+        if (visible && !releaseNotes.visible && updates.takeAutomaticNotes()) releaseNotes.present("automatic", 0)
+    }
+    onVisibleChanged: if (visible) Qt.callLater(showUpgradeOnce)
+    Connections { target: root.updates; function onAutomaticNotesPending() { root.showUpgradeOnce() } }
+    ReleaseNotesDialog { id: releaseNotes; host: root.host; updates: root.updates }
     readonly property bool settingsVisible: [3, 5, 6].includes(pageIndex)
     width: 1004; height: 631
     minimumWidth: 720; minimumHeight: 480
@@ -45,6 +53,13 @@ ApplicationWindow {
         updates: root.updates
         currentPage: root.pageIndex
         onNavigate: function(page) { root.pageIndex = page }
+        onShowUpdate: {
+            root.pageIndex = 5
+            if (root.updates.busy || root.updates.notesWhen !== "before") return
+            if (root.updates.state === "ready" && root.updates.canInstall)
+                releaseNotes.present("install", 0)
+            else releaseNotes.present(root.updates.state === "ready" ? "browse" : "download", 0)
+        }
         onRefresh: { host.refresh(); if (root.pageIndex === 4) host.refreshLogs() }
     }
     RowLayout {
@@ -176,6 +191,7 @@ ApplicationWindow {
         AboutPage {
             host: root.host
             updates: root.updates
+            onShowNotes: function(mode) { releaseNotes.present(mode, 0) }
             onThemeSelected: function(dark) { preferences.magpieDarkTheme = dark; Theme.dark = dark }
         }
     }
