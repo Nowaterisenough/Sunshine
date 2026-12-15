@@ -110,6 +110,14 @@ if (WIN32)
 endif ()
 add_test(NAME broadcast_send_unit_tests COMMAND broadcast_send_unit_tests)
 
+add_executable(nvenc_frame_budget_unit_tests
+        ${CMAKE_SOURCE_DIR}/src/nvenc/frame_budget.cpp
+        ${CMAKE_SOURCE_DIR}/tests/unit/test_nvenc_frame_budget.cpp)
+target_include_directories(nvenc_frame_budget_unit_tests PRIVATE "${CMAKE_SOURCE_DIR}")
+target_link_libraries(nvenc_frame_budget_unit_tests PRIVATE gtest_main sunshine_project_options sunshine_coverage)
+set_target_properties(nvenc_frame_budget_unit_tests PROPERTIES CXX_STANDARD 23)
+add_test(NAME nvenc_frame_budget_unit_tests COMMAND nvenc_frame_budget_unit_tests)
+
 add_executable(display_scale_steps_unit_tests ${CMAKE_SOURCE_DIR}/tests/unit/test_display_scale_steps.cpp)
 target_include_directories(display_scale_steps_unit_tests PRIVATE "${CMAKE_SOURCE_DIR}")
 target_link_libraries(display_scale_steps_unit_tests PRIVATE gtest_main sunshine_project_options sunshine_coverage)
@@ -729,6 +737,7 @@ list(FILTER TEST_SOURCES EXCLUDE REGEX "/tests/tools/")
 list(REMOVE_ITEM TEST_SOURCES ${CMAKE_SOURCE_DIR}/tests/unit/test_client_framerate.cpp)
 list(REMOVE_ITEM TEST_SOURCES ${CMAKE_SOURCE_DIR}/tests/unit/test_session_join_stage.cpp)
 list(REMOVE_ITEM TEST_SOURCES ${CMAKE_SOURCE_DIR}/tests/unit/test_broadcast_send.cpp)
+list(REMOVE_ITEM TEST_SOURCES ${CMAKE_SOURCE_DIR}/tests/unit/test_nvenc_frame_budget.cpp)
 list(REMOVE_ITEM TEST_SOURCES ${CMAKE_SOURCE_DIR}/tests/unit/test_display_settings_restore.cpp)
 list(REMOVE_ITEM TEST_SOURCES ${CMAKE_SOURCE_DIR}/tests/unit/test_display_bounded_call.cpp)
 list(REMOVE_ITEM TEST_SOURCES ${CMAKE_SOURCE_DIR}/tests/unit/test_audio_sink_switch.cpp)

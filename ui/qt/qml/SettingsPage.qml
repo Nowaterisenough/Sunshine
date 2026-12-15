@@ -32,6 +32,17 @@ ColumnLayout {
         ],
         [
             {title: qsTr("编码器"), detail: qsTr("自动选择适合此主机的编码后端"), key: "encoder", fallback: "", type: "choice", choices: encoderChoices()},
+            ...(host.config.platform === "macos" ? [] : [{
+                title: qsTr("NVENC 编码遍数"),
+                detail: qsTr("自动模式下，HEVC 和 AV1 从 119.88 FPS 起使用单遍编码"),
+                key: "nvenc_twopass", fallback: "quarter_res", type: "choice",
+                choices: [
+                    {text: qsTr("自动"), value: "auto"},
+                    {text: qsTr("单遍"), value: "disabled"},
+                    {text: qsTr("双遍（四分之一分辨率）"), value: "quarter_res"},
+                    {text: qsTr("双遍（完整分辨率）"), value: "full_res"}
+                ]
+            }]),
             {title: qsTr("显示器"), detail: qsTr("留空自动选择；可填写主机显示设备 ID"), key: "output_name", fallback: "", type: "text"},
             {title: qsTr("音频输出"), detail: qsTr("留空使用默认音频设备"), key: "audio_sink", fallback: "", type: "text"},
             {title: qsTr("最大码率"), detail: qsTr("单位 Kbps；0 表示由客户端决定"), key: "max_bitrate", fallback: "0", type: "number", min: 0, max: 1000000},
