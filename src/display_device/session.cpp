@@ -930,6 +930,29 @@ namespace display_device {
     restore_state_impl();
   }
 
+  void
+  session_t::restore_state_if_no_session_starting() {
+    std::lock_guard lock { mutex };
+    if (rtsp_stream::session_starting()) {
+      deferred_restore_ = true;
+      return;
+    }
+    restore_state_impl();
+  }
+
+  void
+  session_t::restore_state_if_deferred() {
+    std::lock_guard lock { mutex };
+    if (!deferred_restore_) return;
+    if (rtsp_stream::session_starting_or_active() || rtsp_stream::sessions_being_joined()) return;
+    restore_state_impl();
+  }
+
+  void
+  session_t::cancel_deferred_restore() {
+    deferred_restore_ = false;
+  }
+
   session_t::vdd_context_t
   session_t::vdd_context() {
     std::lock_guard lock { mutex };
@@ -941,12 +964,14 @@ namespace display_device {
   session_t::reset_persistence() {
     std::lock_guard lock { mutex };
     settings.reset_persistence();
+    deferred_restore_ = false;
     stop_timer_and_clear_vdd_state();
     current_vdd_client_id.clear();
   }
 
   void
   session_t::restore_state_impl(revert_reason_e reason) {
+    deferred_restore_ = false;
 #ifdef _WIN32
     // Stop exposing the implicit layer before changing HDR state or removing
     // the VDD. The layer itself is pass-through, but registration must remain

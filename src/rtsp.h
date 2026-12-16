@@ -4,6 +4,7 @@
  */
 #pragma once
 
+#include <atomic>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -186,6 +187,20 @@ namespace rtsp_stream {
    */
   bool
   session_starting_or_active();
+
+  /**
+   * @brief Check whether an NVHTTP launch or resume is being prepared, or a ticket awaits its RTSP handshake:
+   *        such a stream owns the display from its first display step.
+   */
+  bool
+  session_starting();
+
+  /**
+   * @brief Check whether a stopped session is still being joined: it has left the session table, but
+   *        the display decision of its join is still pending.
+   */
+  bool
+  sessions_being_joined();
 
   /**
    * @brief Terminates all streaming sessions on the RTSP execution context.

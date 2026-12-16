@@ -376,6 +376,11 @@ namespace proc {
     return 0;
   }
 
+  bool
+  proc_t::placebo_running() const {
+    return placebo;
+  }
+
   void
   proc_t::terminate() {
     std::error_code ec;

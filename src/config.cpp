@@ -529,6 +529,7 @@ namespace config {
   stream_t stream {
     10s,  // ping_timeout
     false,  // stop_on_last_video_session
+    true,  // stop_and_terminate_on_last_video_session
 
     APPS_JSON_PATH,
 
@@ -1509,6 +1510,7 @@ namespace config {
       stream.ping_timeout = std::chrono::milliseconds(to);
     }
     bool_f(vars, "stop_on_last_video_session", stream.stop_on_last_video_session);
+    bool_f(vars, "stop_and_terminate_on_last_video_session", stream.stop_and_terminate_on_last_video_session);
 
     int_between_f(vars, "lan_encryption_mode", stream.lan_encryption_mode, { 0, 2 });
     int_between_f(vars, "wan_encryption_mode", stream.wan_encryption_mode, { 0, 2 });

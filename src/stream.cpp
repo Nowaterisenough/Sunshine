@@ -159,7 +159,8 @@ namespace stream {
   }
 
   namespace {
-    boost::atomic_flag global_cancel_pending = BOOST_ATOMIC_FLAG_INIT;
+    enum class cancel_intent_e { idle, automatic, explicit_cancel };
+    std::atomic<cancel_intent_e> global_cancel_intent { cancel_intent_e::idle };
 
     std::uint32_t
     read_dynamic_param_u32(std::string_view payload, std::size_t offset) {
@@ -4493,27 +4494,42 @@ namespace stream {
 
     void
     request_global_cancel(std::string_view source, bool require_no_video_session) {
-      if (!global_cancel_pending.test_and_set(boost::memory_order_acq_rel)) {
+      auto previous = cancel_intent_e::idle;
+      if (require_no_video_session) {
+        global_cancel_intent.compare_exchange_strong(previous, cancel_intent_e::automatic);
+      }
+      else {
+        previous = global_cancel_intent.exchange(cancel_intent_e::explicit_cancel);
+      }
+      if (previous == cancel_intent_e::idle) {
         BOOST_LOG(info) << source << " accepted; stopping all streaming sessions asynchronously"sv;
         rtsp_stream::terminate_sessions_async_if(
           stop_reason_e::client_cancel,
-          [require_no_video_session]() {
-            return !require_no_video_session ||
-                   (video_session_count() == 0 &&
-                    rtsp_stream::pending_session_count() == 0);
+          []() {
+            return global_cancel_intent.load() == cancel_intent_e::explicit_cancel ||
+                   (video_session_count() == 0 && !rtsp_stream::session_starting());
           },
           [](bool termination_started) {
-            auto clear_pending = util::fail_guard([]() {
-              global_cancel_pending.clear(boost::memory_order_release);
-            });
-
+            const auto intent = global_cancel_intent.exchange(cancel_intent_e::idle);
             if (!termination_started) {
+              if (intent == cancel_intent_e::explicit_cancel) {
+                request_global_cancel("Explicit cancel after automatic cancellation was skipped"sv);
+              }
               return;
             }
 
             try {
-              if (proc::proc.running() > 0) {
-                proc::proc.terminate();
+              if (video_session_count() == 0 && !rtsp_stream::session_starting() && proc::proc.running() > 0) {
+                if (intent == cancel_intent_e::explicit_cancel || config::stream.stop_and_terminate_on_last_video_session ||
+                    proc::proc.placebo_running()) {
+                  proc::proc.terminate();
+                }
+                else {
+                  tray_state::set_idle(proc::proc.get_last_run_app_name());
+#if defined SUNSHINE_TRAY && SUNSHINE_TRAY >= 1
+                  system_tray::update_tray_stopped(proc::proc.get_last_run_app_name());
+#endif
+                }
               }
             }
             catch (const std::exception &e) {
@@ -4524,7 +4540,7 @@ namespace stream {
             }
 
             try {
-              display_device::session_t::get().restore_state();
+              display_device::session_t::get().restore_state_if_no_session_starting();
             }
             catch (const std::exception &e) {
               BOOST_LOG(error) << "Failed to restore display state during app cancel: "sv << e.what();
@@ -4659,7 +4675,10 @@ namespace stream {
           }
 
           if (restore_display_state) {
-            display_device::session_t::get().restore_state();
+            display_device::session_t::get().restore_state_if_no_session_starting();
+          }
+          else {
+            display_device::session_t::get().cancel_deferred_restore();
           }
 
 #ifdef _WIN32
