@@ -133,6 +133,7 @@ install(DIRECTORY "${SUNSHINE_SOURCE_ASSETS_DIR}/windows/misc/languages/"
         DESTINATION "scripts/languages"
         COMPONENT application)
 install(FILES "${SUNSHINE_SOURCE_ASSETS_DIR}/windows/misc/portable-autostart.ps1"
+              "${SUNSHINE_SOURCE_ASSETS_DIR}/windows/misc/manage-components.ps1"
         DESTINATION "scripts"
         COMPONENT application)
 # add sunshine environment to PATH

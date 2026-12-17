@@ -1,6 +1,7 @@
 #include "sunshine_client.h"
 #include "pairing_controller.h"
 #include "update_controller.h"
+#include "component_controller.h"
 
 #include <QApplication>
 #include <QCommandLineParser>
@@ -80,7 +81,7 @@ int main(int argc, char *argv[]) {
     parser.addOption({"remove-autostart", "Remove the legacy per-user startup entry (installer compatibility)."});
     parser.addOption({"url", "Open a local Sunshine management page.", "url"});
     parser.addOption({"port", "Local Sunshine HTTPS management port.", "port"});
-    parser.addOption({"page", "Initial page (0-7).", "index", "0"});
+    parser.addOption({"page", "Initial page (0-7, 8 for local Windows components).", "index", "0"});
     parser.addOption({"section", "Initial streaming settings section (0-3).", "index", "0"});
     parser.addOption({"screenshot", "Save a window image for visual verification.", "path"});
     parser.addOption({"pairing-screenshot", "Save the automatic pairing popup for verification.", "path"});
@@ -135,13 +136,15 @@ int main(int argc, char *argv[]) {
     auto updateEnvironment = UpdateController::environment();
     if (parser.isSet("smoke-test")) updateEnvironment.cachePath = testProfile.path() + "/updates";
     UpdateController updates(updateEnvironment, nullptr);
+    ComponentController components;
     if (parser.isSet("port")) client.setPort(parser.value("port").toInt());
     QQmlApplicationEngine engine;
     const bool trayAvailable = QSystemTrayIcon::isSystemTrayAvailable();
     engine.setInitialProperties({{"host", QVariant::fromValue(&client)}, {"updates", QVariant::fromValue(&updates)},
+        {"components", QVariant::fromValue(&components)},
         {"trayAvailable", trayAvailable}, {"forceDark", parser.isSet("dark")}, {"forceLight", parser.isSet("light")},
         {"settingsCategory", qBound(0, parser.value("section").toInt(), 3)},
-        {"initialPage", qBound(0, parser.value("page").toInt(), 7)}});
+        {"initialPage", qBound(0, parser.value("page").toInt(), components.available() ? 8 : 7)}});
     engine.loadFromModule("Sunshine.Panel", "Main");
     if (engine.rootObjects().isEmpty()) return 2;
     auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
@@ -276,7 +279,14 @@ int main(int argc, char *argv[]) {
 
     if (parser.isSet("screenshot")) {
         const QString path = parser.value("screenshot");
-        QTimer::singleShot(1800, &app, [window, path] { window->grabWindow().save(path); });
+        const auto capture = [window, path] { window->grabWindow().save(path); };
+        if (components.busy()) {
+            QObject::connect(&components, &ComponentController::changed, &app, [&components, capture, window] {
+                if (!components.busy()) QTimer::singleShot(150, window, capture);
+            });
+        } else {
+            QTimer::singleShot(1800, &app, capture);
+        }
     }
     if (parser.isSet("pairing-screenshot")) {
         const QString path = parser.value("pairing-screenshot");

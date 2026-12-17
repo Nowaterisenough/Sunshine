@@ -39,6 +39,8 @@ configure_file(
 )
 
 # Restore CMAKE_INSTALL_PREFIX
+configure_file("${CMAKE_CURRENT_LIST_DIR}/sunshine_setup.iss.in"
+               "${CMAKE_BINARY_DIR}/sunshine_setup.iss" @ONLY)
 set(CMAKE_INSTALL_PREFIX "${CMAKE_INSTALL_PREFIX_SAVED}")
 
 # Create a custom target for building the Inno Setup installer
@@ -64,6 +66,7 @@ add_custom_target(innosetup
     
     # Run Inno Setup compiler
     COMMAND "${ISCC_EXECUTABLE}" "${CMAKE_BINARY_DIR}/sunshine_installer.iss"
+    COMMAND "${ISCC_EXECUTABLE}" "${CMAKE_BINARY_DIR}/sunshine_setup.iss"
     
     WORKING_DIRECTORY "${CMAKE_BINARY_DIR}"
     VERBATIM

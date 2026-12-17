@@ -7,6 +7,7 @@ ApplicationWindow {
     id: root
     required property var host
     required property var updates
+    required property var components
     property bool trayAvailable: false
     property bool quitting: false
     property bool forceDark: false
@@ -22,7 +23,7 @@ ApplicationWindow {
     onVisibleChanged: if (visible) Qt.callLater(showUpgradeOnce)
     Connections { target: root.updates; function onAutomaticNotesPending() { root.showUpgradeOnce() } }
     ReleaseNotesDialog { id: releaseNotes; host: root.host; updates: root.updates }
-    readonly property bool settingsVisible: [3, 5, 6].includes(pageIndex)
+    readonly property bool settingsVisible: [3, 5, 6, 8].includes(pageIndex)
     width: 1004; height: 631
     minimumWidth: 720; minimumHeight: 480
     visible: true
@@ -51,7 +52,7 @@ ApplicationWindow {
         width: parent.width
         window: root
         updates: root.updates
-        currentPage: root.pageIndex
+        currentPage: root.pageIndex === 8 ? 3 : root.pageIndex
         onNavigate: function(page) { root.pageIndex = page }
         onShowUpdate: {
             root.pageIndex = 5
@@ -70,11 +71,12 @@ ApplicationWindow {
         spacing: 12
         SegmentedControl {
             flat: true
-            model: [qsTr("常规"), qsTr("音视频"), qsTr("输入"), qsTr("网络"), qsTr("连接"), qsTr("关于")]
-            currentIndex: root.pageIndex === 5 ? 5 : root.pageIndex === 6 ? 4 : root.settingsCategory
+            readonly property var sections: [qsTr("常规"), qsTr("音视频"), qsTr("输入"), qsTr("网络"), qsTr("连接")]
+            model: sections.concat(root.components.available ? [qsTr("组件"), qsTr("关于")] : [qsTr("关于")])
+            currentIndex: root.pageIndex === 5 ? model.length - 1 : root.pageIndex === 6 ? 4 : root.pageIndex === 8 ? 5 : root.settingsCategory
             onActivated: function(index) {
                 if (index < 4) { root.settingsCategory = index; root.pageIndex = 3 }
-                else root.pageIndex = index === 4 ? 6 : 5
+                else root.pageIndex = index === 4 ? 6 : index === model.length - 1 ? 5 : 8
             }
         }
         Item { Layout.fillWidth: true }
@@ -117,7 +119,7 @@ ApplicationWindow {
             Loader {
                 id: pageLoader
                 width: parent.width
-                sourceComponent: [homePage, appsPage, clientsPage, settingsPage, logsPage, aboutPage, connectionPage, sessionsPage][root.pageIndex]
+                sourceComponent: [homePage, appsPage, clientsPage, settingsPage, logsPage, aboutPage, connectionPage, sessionsPage, componentsPage][root.pageIndex]
                 onLoaded: reveal.restart()
                 NumberAnimation { id: reveal; target: pageLoader; property: "opacity"; from: 0; to: 1; duration: 100 }
             }
@@ -174,6 +176,7 @@ ApplicationWindow {
         }
     }
     Component { id: homePage; HomePage { host: root.host; onNavigate: function(page) { root.pageIndex = page } } }
+    Component { id: componentsPage; ComponentsPage { manager: root.components } }
     Component { id: appsPage; AppsPage { host: root.host } }
     Component { id: clientsPage; ClientsPage { host: root.host } }
     Component { id: settingsPage; SettingsPage { host: root.host; category: root.settingsCategory; searchTerm: search.text } }

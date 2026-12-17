@@ -288,7 +288,11 @@ jobs:
         shell: pwsh
         env:
           RELEASE_TAG: ${{ needs.setup_release.outputs.release_tag }}.杂鱼
-        run: .\scripts\build-ds5-sidecar.ps1 -ReleaseTag $env:RELEASE_TAG
+        run: |
+          if ($env:GITHUB_REPOSITORY -ne 'AlkaidLab/foundation-sunshine') {
+            $env:RELEASE_TAG = 'qt-' + $env:GITHUB_SHA.Substring(0, 12)
+          }
+          .\scripts\build-ds5-sidecar.ps1 -ReleaseTag $env:RELEASE_TAG -Repository $env:GITHUB_REPOSITORY
 
       - name: Cache compiler objects
         uses: actions/cache/restore@v6
@@ -494,6 +498,7 @@ jobs:
           # Run the Inno Setup compiler and prove that it consumed only the
           # lightweight package manifest, not the self-contained runtime.
           "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" sunshine_installer.iss | tee inno-build.log
+          "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" sunshine_setup.iss
           grep -F "ds5-sidecar-package.json" inno-build.log
           if grep -Ei 'nvngx_(truehdr|dlssnr)\.dll' inno-build.log; then
             echo "NVIDIA enhancement runtimes must not be compiled into the installer"

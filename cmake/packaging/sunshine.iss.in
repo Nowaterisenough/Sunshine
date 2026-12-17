@@ -34,7 +34,7 @@ DefaultGroupName={#MyAppName}
 PrivilegesRequired=admin
 ; 输出设置
 OutputDir=@CPACK_PACKAGE_DIRECTORY@
-OutputBaseFilename=Sunshine
+OutputBaseFilename=Sunshine.Engine
 ; 压缩
 Compression=lzma2/ultra64
 SolidCompression=yes
@@ -180,6 +180,8 @@ Name: "autostart"; Description: "{cm:ComponentAutostart} — {cm:ComponentAutost
 Name: "gamepad"; Description: "{cm:ComponentGamepad} — {cm:ComponentGamepadDesc}"; Types: recommended full
 Name: "vmouse"; Description: "{cm:ComponentVmouse} — {cm:ComponentVmouseDesc}"; Types: recommended full; MinVersion: 10.0.22000
 Name: "tools"; Description: "{cm:ComponentTools} — {cm:ComponentToolsDesc}"; Types: recommended full
+Name: "cable"; Description: "VB-CABLE"; Types: full
+Name: "ds5"; Description: "DualSense Sidecar"; Types: full
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
@@ -197,6 +199,7 @@ Type: files; Name: "{app}\vcruntime140*.dll"
 Type: files; Name: "{app}\concrt140.dll"
 
 [Files]
+Source: "{#MySourceDir}\scripts\manage-components.ps1"; DestDir: "{app}\scripts"; Flags: ignoreversion
 Source: "{#MySourceDir}\scripts\portable-autostart.ps1"; DestDir: "{app}\scripts"; Flags: ignoreversion; Components: application
 Source: "{#MySourceDir}\scripts\update-quiesce.ps1"; Flags: dontcopy
 ; Main application
@@ -282,7 +285,7 @@ Source: "{#MySourceDir}\scripts\driver\*"; DestDir: "{app}\scripts\driver"; Flag
 ; Gamepad scripts
 Source: "{#MySourceDir}\scripts\install-gamepad.bat"; DestDir: "{app}\scripts"; Flags: ignoreversion
 Source: "{#MySourceDir}\scripts\uninstall-gamepad.bat"; DestDir: "{app}\scripts"; Flags: ignoreversion
-Source: "{#MySourceDir}\scripts\gamepad\*"; DestDir: "{app}\scripts\gamepad"; Flags: ignoreversion recursesubdirs skipifsourcedoesntexist; Components: gamepad
+Source: "{#MySourceDir}\scripts\gamepad\*"; DestDir: "{app}\scripts\gamepad"; Flags: ignoreversion recursesubdirs skipifsourcedoesntexist
 
 ; Virtual Mouse Driver scripts & files
 Source: "{#MySourceDir}\scripts\vmouse\install-vmouse.bat"; DestDir: "{app}\scripts\vmouse"; Flags: ignoreversion
@@ -290,8 +293,7 @@ Source: "{#MySourceDir}\scripts\vmouse\uninstall-vmouse.bat"; DestDir: "{app}\sc
 Source: "{#MySourceDir}\scripts\vmouse\driver\*"; DestDir: "{app}\scripts\vmouse\driver"; Flags: ignoreversion recursesubdirs skipifsourcedoesntexist
 
 ; Virtual audio sink (microphone / VB-Cable) scripts
-; Always shipped — there is no install-time component for this; the user can
-; right-click + "Run as administrator" on install-vsink.bat to enable it.
+; Retain the standalone scripts for portable and manual maintenance.
 Source: "{#MySourceDir}\scripts\install-vsink.bat"; DestDir: "{app}\scripts"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "{#MySourceDir}\scripts\uninstall-vsink.bat"; DestDir: "{app}\scripts"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "{#MySourceDir}\scripts\uninstall-vsink.ps1"; DestDir: "{app}\scripts"; Flags: ignoreversion skipifsourcedoesntexist
@@ -316,6 +318,7 @@ Name: "{autodesktop}\Sunshine GUI"; Filename: "{app}\assets\gui\{#MyAppGUIExeNam
 Name: "{app}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Parameters: "--shortcut"; IconFilename: "{app}\{#MyAppExeName}"
 
 [Registry]
+Root: HKLM64; Subkey: "SOFTWARE\AlkaidLab\Sunshine"; ValueType: string; ValueName: "InstallVersion"; ValueData: "{#MyAppVersion}"; Flags: uninsdeletevalue
 ; Store installation directory for future upgrades
 Root: HKLM64; Subkey: "SOFTWARE\AlkaidLab\Sunshine"; ValueType: string; ValueName: "InstallDir"; ValueData: "{app}"; Flags: uninsdeletevalue
 
@@ -328,8 +331,6 @@ Filename: "{sys}\attrib.exe"; Parameters: "-R ""{app}\*.*"" /S /D"; StatusMsg: "
 Filename: "{app}\scripts\update-path.bat"; Parameters: "add"; StatusMsg: "{cm:StatusUpdatePath}"; Flags: runhidden waituntilterminated
 Filename: "{app}\scripts\migrate-config.bat"; StatusMsg: "{cm:StatusMigrateConfig}"; Flags: runhidden waituntilterminated
 Filename: "{app}\scripts\add-firewall-rule.bat"; StatusMsg: "{cm:StatusFirewall}"; Flags: runhidden waituntilterminated; Components: firewall
-Filename: "{app}\scripts\install-gamepad.bat"; StatusMsg: "{cm:StatusInstallGamepad}"; Flags: runhidden waituntilterminated; Components: gamepad
-Filename: "{app}\scripts\vmouse\install-vmouse.bat"; StatusMsg: "{cm:StatusInstallVmouse}"; Flags: runhidden waituntilterminated; Components: vmouse
 Filename: "{app}\scripts\install-service.bat"; Parameters: "{code:GetServiceInstallParameters}"; StatusMsg: "{cm:StatusInstallService}"; Flags: runhidden waituntilterminated; BeforeInstall: ClearServiceResult; AfterInstall: VerifyServiceInstalled
 Filename: "{app}\scripts\autostart-service.bat"; StatusMsg: "{cm:StatusAutostart}"; Flags: runhidden waituntilterminated; Components: autostart; Check: ShouldConfigureServiceAutostart; BeforeInstall: ClearAutostartResult; AfterInstall: VerifyServiceAutostart
 
@@ -360,8 +361,6 @@ Filename: "{sys}\taskkill.exe"; Parameters: "/f /im sunshine.exe"; Flags: runhid
 Filename: "{sys}\taskkill.exe"; Parameters: "/f /im sunshine-gui.exe"; Flags: runhidden; RunOnceId: "KillGUI"
 ; Remove system components
 Filename: "{app}\scripts\delete-firewall-rule.bat"; Flags: runhidden waituntilterminated; RunOnceId: "DelFirewall"
-Filename: "{app}\scripts\uninstall-vdd.bat"; Flags: runhidden waituntilterminated; RunOnceId: "UninstallVDD"
-Filename: "{app}\scripts\vmouse\uninstall-vmouse.bat"; Flags: runhidden waituntilterminated; RunOnceId: "UninstallVmouse"
 Filename: "{app}\{#MyAppExeName}"; Parameters: "--restore-nvprefs-undo"; Flags: runhidden waituntilterminated; RunOnceId: "RestoreNV"
 Filename: "{app}\scripts\update-path.bat"; Parameters: "remove"; Flags: runhidden waituntilterminated; RunOnceId: "RemovePath"
 
@@ -407,6 +406,7 @@ var
   ServiceVerifyFailed: Boolean;
   // 0 = ready/not selected, 101 = failed, 3010 = reboot required.
   VDDResultCode: Integer;
+  OptionalFailed, OptionalRestart: Boolean;
 
 function InstallerMessageBox(const Text: String; const Typ: TMsgBoxType;
   const Buttons, DefaultAnswer: Integer): Integer;
@@ -484,6 +484,22 @@ begin
               'Exit code: ' + IntToStr(ResultCode);
     InstallerMessageBox(Detail, mbError, MB_OK, IDOK);
   end;
+end;
+
+procedure InstallOptional(const Id: String);
+var
+  Code: Integer;
+  Args: String;
+begin
+  if not WizardIsComponentSelected(Id) then Exit;
+  WizardForm.StatusLabel.Caption := 'Sunshine · ' + Id;
+  Args := '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' +
+    ExpandConstant('{app}\scripts\manage-components.ps1') + '" -Action Install -Component ' + Id;
+  if not Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+              Args, ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, Code) then Code := -1;
+  Log('Component ' + Id + ' returned ' + IntToStr(Code));
+  if Code = 3010 then OptionalRestart := True
+  else if Code <> 0 then OptionalFailed := True;
 end;
 
 procedure InitializeWizard();
@@ -922,6 +938,8 @@ begin
     Result := VDDResultCode
   else if ServiceVerifyFailed then
     Result := 100
+  else if OptionalFailed then
+    Result := 102
   else
     Result := 0;
 end;
@@ -1187,6 +1205,12 @@ begin
     // Sunshine service is allowed to start. A bound-but-not-ready device is
     // kept for Windows to finish during the requested reboot.
     InstallAndVerifyVDD();
+    InstallOptional('gamepad');
+    InstallOptional('vmouse');
+    InstallOptional('cable');
+    InstallOptional('ds5');
+    // A new install selection supersedes any older per-component overrides.
+    RegDeleteKeyIncludingSubkeys(HKLM64, 'SOFTWARE\AlkaidLab\Sunshine\Components');
     // Delete portable scripts in installed version
     DeleteFile(ExpandConstant('{app}\install_portable.bat'));
     DeleteFile(ExpandConstant('{app}\uninstall_portable.bat'));
@@ -1195,7 +1219,7 @@ end;
 
 function NeedRestart(): Boolean;
 begin
-  Result := VDDResultCode = 3010;
+  Result := (VDDResultCode = 3010) or OptionalRestart;
 end;
 
 // Custom uninstall: ask about gamepad and data removal

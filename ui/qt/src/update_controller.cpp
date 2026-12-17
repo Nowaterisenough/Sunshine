@@ -48,9 +48,9 @@ UpdateController::Environment UpdateController::environment() {
     result.openPackage = [](const QString &path, bool install) {
 #ifdef Q_OS_WIN
         if (install) {
-            // Inno keeps the existing installation directory and requests elevation.
+            // The bootstrap prompts for elevation only after the user confirms the selection.
             const auto native = QDir::toNativeSeparators(path).toStdWString();
-            return reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr, L"runas", native.c_str(),
+            return reinterpret_cast<INT_PTR>(ShellExecuteW(nullptr, L"open", native.c_str(),
                 nullptr, nullptr, SW_SHOWNORMAL)) > 32;
         }
 #else

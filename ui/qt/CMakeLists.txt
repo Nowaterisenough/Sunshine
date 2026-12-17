@@ -49,7 +49,7 @@ if(WIN32)
     target_link_libraries(sunshine_panel_updates PRIVATE shell32)
 endif()
 
-qt_add_executable(sunshine-gui WIN32 MACOSX_BUNDLE src/main.cpp)
+qt_add_executable(sunshine-gui WIN32 MACOSX_BUNDLE src/main.cpp src/component_controller.cpp src/component_controller.h)
 find_package(Python3 QUIET COMPONENTS Interpreter)
 if(Python3_Interpreter_FOUND AND PANEL_COMMIT)
     set(_history "${CMAKE_CURRENT_BINARY_DIR}/generated/changelog.json")
@@ -100,7 +100,7 @@ qt_add_qml_module(sunshine-gui
         qml/SectionTitle.qml qml/Field.qml qml/Choice.qml qml/Toggle.qml qml/LineIcon.qml
         qml/HomePage.qml qml/AppsPage.qml qml/ClientsPage.qml
         qml/SettingsPage.qml qml/LogsPage.qml qml/ConnectionPage.qml qml/AboutPage.qml qml/PairingWindow.qml
-        qml/ReleaseNotesDialog.qml
+        qml/ReleaseNotesDialog.qml qml/ComponentsPage.qml
     RESOURCES assets/sunshine-mark.svg assets/sunshine-mark-light.svg assets/sunshine-tray.svg)
 
 if(WIN32)

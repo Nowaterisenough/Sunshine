@@ -1,0 +1,222 @@
+; Unprivileged, single-page entry point. The embedded setup owns the machine install.
+#define Version "@CPACK_PACKAGE_VERSION@"
+[Setup]
+AppName=Sunshine
+AppVersion={#Version}
+AppId=SunshineBootstrap
+PrivilegesRequired=lowest
+CreateAppDir=no
+Uninstallable=no
+UsePreviousLanguage=no
+ShowLanguageDialog=no
+DisableWelcomePage=yes
+DisableReadyPage=yes
+DisableFinishedPage=yes
+DisableStartupPrompt=yes
+OutputDir=@CPACK_PACKAGE_DIRECTORY@
+OutputBaseFilename=Sunshine
+SetupIconFile=@CMAKE_SOURCE_DIR@\assets\brand\sunshine.ico
+WizardStyle=modern hidebevels
+WizardSmallImageFile=@CMAKE_SOURCE_DIR@\assets\installer\wizard_small.bmp
+WizardSizePercent=125
+MinVersion=10.0
+ArchitecturesAllowed=x64compatible
+Compression=none
+SetupLogging=yes
+CloseApplications=no
+
+[Languages]
+Name: "english"; MessagesFile: "compiler:Default.isl"
+Name: "chinesesimplified"; MessagesFile: "@CMAKE_SOURCE_DIR@\cmake\packaging\ChineseSimplified.isl"
+
+[Files]
+Source: "@CPACK_PACKAGE_DIRECTORY@\Sunshine.Engine.exe"; Flags: dontcopy
+Source: "@CMAKE_SOURCE_DIR@\LICENSE"; DestName: "Sunshine-LICENSE.txt"; Flags: dontcopy
+
+[Code]
+const
+  AppKey = 'SOFTWARE\AlkaidLab\Sunshine';
+  InnoKey = 'SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\{B16E5C0D-7B8A-4E3B-9F1A-2D4C6E8F0A1B}_is1';
+var
+  Page: TWizardPage;
+  PathEdit: TNewEdit;
+  Checks: array[0..7] of TNewCheckBox;
+  Keys: array[0..7] of String;
+  Previous, PreviousComponents, PreviousTasks: String;
+  SetupCode: Integer;
+  ForwardOptions: Boolean;
+
+function Localize(Zh, En: String): String;
+begin
+  if ActiveLanguage = 'chinesesimplified' then Result := Zh else Result := En;
+end;
+
+function LaunchPanel(Dir: String): Boolean;
+var Code: Integer;
+begin
+  Result := ShellExecAsOriginalUser('open', AddBackslash(Dir) + 'assets\gui\sunshine-gui.exe', '', Dir,
+                                    SW_SHOWNORMAL, ewNoWait, Code);
+end;
+
+function InitializeSetup(): Boolean;
+var Installed: String;
+    InstalledVersion, IncomingVersion: Int64;
+begin
+  Result := True;
+  ForwardOptions := (ParamCount > 0) or WizardSilent;
+  if not RegQueryStringValue(HKLM64, AppKey, 'InstallDir', Previous) then
+    RegQueryStringValue(HKLM32, AppKey, 'InstallDir', Previous);
+  if (Previous = '') or not FileExists(AddBackslash(Previous) + 'sunshine.exe') then begin
+    Previous := '';
+    Exit;
+  end;
+  RegQueryStringValue(HKLM64, InnoKey, 'Inno Setup: Selected Components', PreviousComponents);
+  RegQueryStringValue(HKLM64, InnoKey, 'Inno Setup: Selected Tasks', PreviousTasks);
+  if ForwardOptions or not RegQueryStringValue(HKLM64, AppKey, 'InstallVersion', Installed) then Exit;
+  if ((Installed = '{#Version}') or
+      (StrToVersion(ChangeFileExt(Installed, ''), InstalledVersion) and
+       StrToVersion(ChangeFileExt('{#Version}', ''), IncomingVersion) and (InstalledVersion > IncomingVersion))) and
+     FileExists(AddBackslash(Previous) + 'unins000.exe') and
+     FileExists(AddBackslash(Previous) + 'assets\gui\Qt6Core.dll') then
+    Result := not LaunchPanel(Previous);
+end;
+
+procedure Browse(Sender: TObject);
+var Path: String;
+begin
+  Path := PathEdit.Text;
+  if BrowseForFolder(Localize('选择安装位置', 'Choose installation folder'), Path, True) then
+    PathEdit.Text := Path;
+end;
+
+procedure ShowLicense(Sender: TObject);
+var Code: Integer;
+begin
+  ExtractTemporaryFile('Sunshine-LICENSE.txt');
+  ShellExec('open', ExpandConstant('{tmp}\Sunshine-LICENSE.txt'), '', '', SW_SHOWNORMAL, ewNoWait, Code);
+end;
+
+procedure AddChoice(Index: Integer; Key, Caption: String; Default: Boolean);
+var Selected: Cardinal;
+begin
+  Keys[Index] := Key;
+  Checks[Index] := TNewCheckBox.Create(Page);
+  with Checks[Index] do begin
+    Parent := Page.Surface;
+    if Index < 5 then begin
+      SetBounds(0, ScaleY(62 + Index * 26), Page.SurfaceWidth, ScaleY(24));
+    end else begin
+      SetBounds((Index - 5) * (Page.SurfaceWidth div 3), ScaleY(206), Page.SurfaceWidth div 3, ScaleY(24));
+    end;
+    Checked := Default;
+    if Previous <> '' then begin
+      if Key = 'desktopicon' then Checked := Pos('desktopicon', PreviousTasks) > 0
+      else if PreviousComponents <> '' then Checked := Pos(',' + Key + ',', ',' + PreviousComponents + ',') > 0;
+      if RegQueryDWordValue(HKLM64, AppKey + '\Components', Key, Selected) then Checked := Selected = 1;
+    end;
+  end;
+  Checks[Index].Caption := Caption;
+end;
+
+procedure InitializeWizard();
+var Button: TNewButton;
+    LabelText: TNewStaticText;
+    WinVer: TWindowsVersion;
+begin
+  if ForwardOptions then Exit;
+  Page := CreateCustomPage(wpWelcome, Localize('安装 Sunshine', 'Install Sunshine') + '   {#Version}',
+    Localize('主程序与控制面板将一同安装。可在设置中管理以下选装组件。',
+             'The host and panel are included. Optional components can be managed in Settings.'));
+  PathEdit := TNewEdit.Create(Page);
+  PathEdit.Parent := Page.Surface;
+  PathEdit.SetBounds(0, ScaleY(6), Page.SurfaceWidth - ScaleX(94), ScaleY(23));
+  if Previous <> '' then PathEdit.Text := Previous else PathEdit.Text := ExpandConstant('{commonpf64}\Sunshine');
+  Button := TNewButton.Create(Page);
+  Button.Parent := Page.Surface;
+  Button.SetBounds(Page.SurfaceWidth - ScaleX(86), ScaleY(4), ScaleX(86), ScaleY(25));
+  Button.Caption := Localize('更改…', 'Browse…');
+  Button.OnClick := @Browse;
+  LabelText := TNewStaticText.Create(Page);
+  LabelText.Parent := Page.Surface;
+  LabelText.Top := ScaleY(42);
+  LabelText.Font.Style := [fsBold];
+  LabelText.Caption := Localize('可选组件', 'Optional components');
+  AddChoice(0, 'vdd', Localize('Zako 虚拟显示  ·  无显示器串流和 HDR', 'Zako virtual display  ·  Headless streaming and HDR'), True);
+  AddChoice(1, 'gamepad', Localize('ViGEmBus 虚拟手柄  ·  Xbox 360 和 DualShock 4', 'ViGEmBus  ·  Xbox 360 and DualShock 4 controllers'), True);
+  AddChoice(2, 'vmouse', Localize('Zako 虚拟鼠标  ·  Windows 11 及以上', 'Zako virtual mouse  ·  Requires Windows 11 or later'), False);
+  GetWindowsVersionEx(WinVer);
+  if WinVer.Build < 22000 then begin Checks[2].Checked := False; Checks[2].Enabled := False; end;
+  AddChoice(3, 'cable', Localize('VB-CABLE 虚拟音频  ·  在线安装', 'VB-CABLE virtual audio  ·  Download'), False);
+  AddChoice(4, 'ds5', Localize('DualSense 扩展  ·  在线安装，需单独配置 USB/IP', 'DualSense  ·  Download, requires separate USB/IP setup'), False);
+  AddChoice(5, 'autostart', Localize('开机启动', 'Start at boot'), True);
+  AddChoice(6, 'firewall', Localize('配置防火墙', 'Firewall rules'), True);
+  AddChoice(7, 'desktopicon', Localize('桌面快捷方式', 'Desktop icons'), True);
+  Button := TNewButton.Create(Page);
+  Button.Parent := Page.Surface;
+  Button.SetBounds(0, ScaleY(244), ScaleX(115), ScaleY(24));
+  Button.Caption := Localize('查看许可协议', 'View license');
+  Button.OnClick := @ShowLicense;
+end;
+
+procedure CurPageChanged(CurPageID: Integer);
+begin
+  if (Page <> nil) and (CurPageID = Page.ID) then
+    WizardForm.NextButton.Caption := Localize('立即安装', 'Install');
+end;
+
+function InstallArguments(): String;
+var I: Integer;
+    Selected: String;
+begin
+  if ForwardOptions then begin
+    Result := '';
+    for I := 1 to ParamCount do
+      Result := Result + ' "' + ParamStr(I) + '"';
+    Exit;
+  end;
+  Selected := 'application,assets,gui,tools';
+  for I := 0 to 6 do
+    if Checks[I].Checked then Selected := Selected + ',' + Keys[I];
+  Result := '/SILENT /NORESTART /SP- /RESTARTEXITCODE=3010 /LANG=' + ActiveLanguage +
+            ' /DIR="' + Trim(PathEdit.Text) + '" /TYPE=custom /COMPONENTS="' + Selected + '"';
+  if Checks[7].Checked then Result := Result + ' /TASKS=desktopicon'
+  else Result := Result + ' /TASKS=""';
+end;
+
+function NextButtonClick(CurPageID: Integer): Boolean;
+var Dir: String;
+begin
+  Result := True;
+  if ForwardOptions or (Page = nil) or (CurPageID <> Page.ID) then Exit;
+  Dir := Trim(PathEdit.Text);
+  Result := (Length(Dir) > 3) and (Copy(Dir, 2, 2) = ':\') and (Pos('"', Dir) = 0);
+  if not Result then MsgBox(Localize('请选择本机磁盘上的安装目录。', 'Select a local installation folder.'), mbError, MB_OK);
+end;
+
+procedure CurStepChanged(Step: TSetupStep);
+var Args: String;
+begin
+  if Step <> ssInstall then Exit;
+  Args := InstallArguments();
+  ExtractTemporaryFile('Sunshine.Engine.exe');
+  if not ShellExec('runas', ExpandConstant('{tmp}\Sunshine.Engine.exe'), Args, ExpandConstant('{tmp}'),
+                   SW_SHOWNORMAL, ewWaitUntilTerminated, SetupCode) then begin
+    if SetupCode = 0 then SetupCode := 1;
+    if not WizardSilent and (SetupCode <> 1223) then
+      MsgBox(Localize('无法启动安装程序，错误代码 ', 'Cannot start setup, error ') + IntToStr(SetupCode), mbError, MB_OK);
+    Exit;
+  end;
+  if ForwardOptions then Exit;
+  if SetupCode = 3010 then
+    MsgBox(Localize('请重启 Windows 以完成安装。', 'Restart Windows to complete setup.'), mbInformation, MB_OK)
+  else if SetupCode = 102 then
+    MsgBox(Localize('部分组件安装失败，请在设置的组件页中重试。', 'Some components failed. Retry from Settings.'), mbError, MB_OK)
+  else if SetupCode <> 0 then
+    MsgBox(Localize('安装失败，错误代码 ', 'Installation failed with code ') + IntToStr(SetupCode), mbError, MB_OK);
+  if (SetupCode = 0) or (SetupCode = 102) then LaunchPanel(Trim(PathEdit.Text));
+end;
+
+function GetCustomSetupExitCode(): Integer;
+begin
+  Result := SetupCode;
+end;
