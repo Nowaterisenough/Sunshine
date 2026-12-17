@@ -10,8 +10,6 @@
 #define MyAppGUIExeName "sunshine-gui.exe"
 #define MySourceDir "@INNO_STAGING_DIR@"
 #define MyIconFile "@CMAKE_SOURCE_DIR@\assets\brand\sunshine.ico"
-#define MyWelcomeBmp "@CMAKE_SOURCE_DIR@\assets\installer\welcome.bmp"
-#define MySmallBmp "@CMAKE_SOURCE_DIR@\assets\installer\wizard_small.bmp"
 #define MyLicenseFile "@CMAKE_SOURCE_DIR@\LICENSE"
 
 [Setup]
@@ -42,9 +40,6 @@ SolidCompression=yes
 SetupIconFile={#MyIconFile}
 UninstallDisplayIcon={app}\{#MyAppExeName}
 WizardStyle=modern hidebevels
-WizardImageFile={#MyWelcomeBmp}
-WizardSmallImageFile={#MySmallBmp}
-WizardImageAlphaFormat=defined
 WizardSizePercent=120
 ; 版本信息 (VersionInfoVersion requires X.X.X.X format, use AppVersion for display)
 VersionInfoCompany={#MyAppPublisher}

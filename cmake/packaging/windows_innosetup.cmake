@@ -5,6 +5,7 @@
 #   cmake --build build --target innosetup
 #   或直接:
 #   iscc build/sunshine_installer.iss
+#   cmake -E chdir build cmake -P ../cmake/packaging/bootstrap/build.cmake
 #
 # 依赖: Inno Setup 6.x (https://jrsoftware.org/isinfo.php)
 
@@ -16,14 +17,6 @@ find_program(ISCC_EXECUTABLE iscc
         "$ENV{LOCALAPPDATA}/Programs/Inno Setup 6"
     DOC "Inno Setup Compiler (iscc.exe)"
 )
-
-if(NOT ISCC_EXECUTABLE)
-    message(STATUS "Inno Setup not found - 'innosetup' target will not be available")
-    message(STATUS "Install from: https://jrsoftware.org/isdl.php")
-    return()
-endif()
-
-message(STATUS "Found Inno Setup: ${ISCC_EXECUTABLE}")
 
 # Configure the .iss template with CMake variables
 set(INNO_STAGING_DIR "${CMAKE_BINARY_DIR}/inno_staging")
@@ -39,9 +32,13 @@ configure_file(
 )
 
 # Restore CMAKE_INSTALL_PREFIX
-configure_file("${CMAKE_CURRENT_LIST_DIR}/sunshine_setup.iss.in"
-               "${CMAKE_BINARY_DIR}/sunshine_setup.iss" @ONLY)
 set(CMAKE_INSTALL_PREFIX "${CMAKE_INSTALL_PREFIX_SAVED}")
+
+# The signing workflow installs ISCC after configuring the staging tree.
+if(NOT ISCC_EXECUTABLE)
+    message(STATUS "Inno Setup not found - 'innosetup' target will not be available")
+    return()
+endif()
 
 # Create a custom target for building the Inno Setup installer
 # Step 1: Install files to staging directory
@@ -66,7 +63,7 @@ add_custom_target(innosetup
     
     # Run Inno Setup compiler
     COMMAND "${ISCC_EXECUTABLE}" "${CMAKE_BINARY_DIR}/sunshine_installer.iss"
-    COMMAND "${ISCC_EXECUTABLE}" "${CMAKE_BINARY_DIR}/sunshine_setup.iss"
+    COMMAND "${CMAKE_COMMAND}" -P "${CMAKE_CURRENT_LIST_DIR}/bootstrap/build.cmake"
     
     WORKING_DIRECTORY "${CMAKE_BINARY_DIR}"
     VERBATIM

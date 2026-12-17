@@ -404,6 +404,7 @@ jobs:
           test -f "$STAGING_DIR/tools/ds5-sidecar-package.json"
           test ! -e "$STAGING_DIR/tools/sunshine-ds5-sidecar/Sunshine.Ds5Sidecar.exe"
           "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" "build/sunshine_installer.iss" | tee build/inno-signed-build.log
+          cmake -E chdir build cmake -P ../cmake/packaging/bootstrap/build.cmake
           grep -F "ds5-sidecar-package.json" build/inno-signed-build.log
           grep -F "foundation_rtx_video_adapter.dll" build/inno-signed-build.log
 
