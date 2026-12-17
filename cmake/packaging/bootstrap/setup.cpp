@@ -43,14 +43,20 @@ namespace {
     const wchar_t *key;
     const wchar_t *caption;
     bool selected;
+    const wchar_t *detail = nullptr;
   };
 
   Choice choices[] = {
-    {L"vdd", text(L"Zako 虚拟显示器（无头串流和 HDR）", L"Zako virtual display (headless streaming and HDR)"), true},
-    {L"gamepad", text(L"ViGEmBus 虚拟手柄（Xbox 360 和 DualShock 4）", L"ViGEmBus (Xbox 360 and DualShock 4)"), true},
-    {L"vmouse", text(L"Zako 虚拟鼠标（需要 Windows 11）", L"Zako virtual mouse (Windows 11 or later)"), false},
-    {L"cable", text(L"VB-CABLE 虚拟音频（在线安装）", L"VB-CABLE audio (download)"), false},
-    {L"ds5", text(L"DualSense 扩展（在线安装，需单独配置 USB/IP）", L"DualSense (download, separate USB/IP setup required)"), false},
+    {L"vdd", text(L"Zako 虚拟显示器", L"Zako virtual display"), true,
+     text(L"支持无显示器串流和 HDR", L"Headless streaming and HDR")},
+    {L"gamepad", text(L"ViGEmBus 虚拟手柄", L"ViGEmBus gamepad"), true,
+     text(L"模拟 Xbox 360 和 DualShock 4", L"Emulates Xbox 360 and DualShock 4")},
+    {L"vmouse", text(L"Zako 虚拟鼠标", L"Zako virtual mouse"), false,
+     text(L"需要 Windows 11 或更高版本", L"Requires Windows 11 or later")},
+    {L"cable", text(L"VB-CABLE 虚拟音频", L"VB-CABLE audio"), false,
+     text(L"在线安装", L"Online installation")},
+    {L"ds5", text(L"DualSense 扩展", L"DualSense extension"), false,
+     text(L"在线安装，需单独配置 USB/IP", L"Download and set up USB/IP separately")},
     {L"autostart", text(L"开机启动", L"Start at boot"), true},
     {L"firewall", text(L"配置防火墙", L"Configure firewall"), true},
     {L"desktopicon", text(L"创建桌面快捷方式", L"Create desktop shortcuts"), true},
@@ -77,20 +83,39 @@ namespace {
     if (!mouseSupported()) choices[2].selected = false;
   }
 
-  INT_PTR CALLBACK options(HWND window, UINT message, WPARAM wParam, LPARAM) {
+  INT_PTR CALLBACK options(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
     if (message == WM_INITDIALOG) {
       SetWindowTextW(window, text(L"选择组件", L"Choose components"));
+      SetDlgItemTextW(window, 220, text(L"驱动与扩展", L"Drivers and extensions"));
+      SetDlgItemTextW(window, 221, text(L"安装选项", L"Installation options"));
       for (size_t i = 0; i < std::size(choices); ++i) {
         SetDlgItemTextW(window, 200 + i, choices[i].caption);
+        if (choices[i].detail) SetDlgItemTextW(window, 210 + i, choices[i].detail);
         CheckDlgButton(window, 200 + i, choices[i].selected ? BST_CHECKED : BST_UNCHECKED);
       }
       EnableWindow(GetDlgItem(window, 202), mouseSupported());
       SetDlgItemTextW(window, IDOK, text(L"确定", L"OK"));
       SetDlgItemTextW(window, IDCANCEL, text(L"取消", L"Cancel"));
-      return TRUE;
+      SetFocus(GetDlgItem(window, IDOK));
+      return FALSE;
+    }
+    if (message == WM_CTLCOLORDLG || message == WM_CTLCOLORSTATIC) {
+      auto dc = reinterpret_cast<HDC>(wParam);
+      SetBkColor(dc, GetSysColor(COLOR_WINDOW));
+      if (message == WM_CTLCOLORSTATIC) {
+        const int id = GetDlgCtrlID(reinterpret_cast<HWND>(lParam));
+        if (id == 220 || id == 221) SetTextColor(dc, GetSysColor(COLOR_HOTLIGHT));
+        if (id >= 210 && id <= 214) SetTextColor(dc, GetSysColor(COLOR_GRAYTEXT));
+      }
+      return reinterpret_cast<INT_PTR>(GetSysColorBrush(COLOR_WINDOW));
     }
     if (message != WM_COMMAND) return FALSE;
     const auto id = LOWORD(wParam);
+    if (id >= 210 && id <= 214 && HIWORD(wParam) == STN_CLICKED) {
+      const auto checkbox = GetDlgItem(window, id - 10);
+      if (IsWindowEnabled(checkbox)) SendMessageW(checkbox, BM_CLICK, 0, 0);
+      return TRUE;
+    }
     if (id != IDOK && id != IDCANCEL) return FALSE;
     if (id == IDOK) {
       for (size_t i = 0; i < std::size(choices); ++i)
