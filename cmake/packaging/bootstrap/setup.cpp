@@ -166,24 +166,40 @@ namespace {
   bool confirm(fs::path &directory, TempFiles &temp, bool upgrade) {
     const TASKDIALOG_BUTTON buttons[] = {
       {IDOK, upgrade ? text(L"更新", L"Update") : text(L"安装", L"Install")},
-      {100, text(L"更改位置…", L"Change location…")},
-      {IDCANCEL, text(L"取消", L"Cancel")}
+      {100, text(L"更改…", L"Change…")}
     };
+    wchar_t executable[32768];
+    const auto length = GetModuleFileNameW(nullptr, executable, std::size(executable));
+    std::wstring footer;
+    if (length && length < std::size(executable)) {
+      footer = text(L"安装完成后，可以删除\n", L"Once Sunshine is installed, you can delete\n");
+      for (DWORD i = 0; i < length; ++i) {
+        footer += executable[i];
+        // Let Windows wrap long download paths between folders.
+        if (executable[i] == L'\\') footer += L'\u200b';
+      }
+    }
     TASKDIALOGCONFIG dialog{};
     dialog.cbSize = sizeof(dialog);
-    dialog.dwFlags = TASKDIALOG_FLAGS(TDF_ALLOW_DIALOG_CANCELLATION | TDF_SIZE_TO_CONTENT | TDF_ENABLE_HYPERLINKS);
+    dialog.hInstance = GetModuleHandleW(nullptr);
+    dialog.pszMainIcon = MAKEINTRESOURCEW(1);
+    dialog.dwFlags = TASKDIALOG_FLAGS(TDF_ALLOW_DIALOG_CANCELLATION | TDF_ENABLE_HYPERLINKS);
+    dialog.cxWidth = 220;
+    dialog.dwCommonButtons = TDCBF_CANCEL_BUTTON;
     dialog.pszWindowTitle = L"Sunshine";
     dialog.pszMainInstruction = upgrade ? text(L"更新此文件夹中的 Sunshine？", L"Update Sunshine in this folder?") :
-                                          text(L"将 Sunshine 安装到此文件夹？", L"Install Sunshine in this folder?");
-    dialog.pszFooter = text(L"<a href=\"options\">选择组件</a>    <a href=\"license\">许可协议</a>",
-                            L"<a href=\"options\">Choose components</a>    <a href=\"license\">License</a>");
+                                          text(L"把 Sunshine 安装到这个文件夹？", L"Install Sunshine in this folder?");
+    dialog.pszFooter = footer.empty() ? nullptr : footer.c_str();
     dialog.cButtons = std::size(buttons);
     dialog.pButtons = buttons;
     dialog.nDefaultButton = IDOK;
     dialog.pfCallback = onDialog;
     dialog.lpCallbackData = reinterpret_cast<LONG_PTR>(&temp);
     for (;;) {
-      dialog.pszContent = directory.c_str();
+      const auto content = directory.wstring() + text(
+        L"\n\n<a href=\"options\">选择组件</a>    <a href=\"license\">许可协议</a>",
+        L"\n\n<a href=\"options\">Choose components</a>    <a href=\"license\">License</a>");
+      dialog.pszContent = content.c_str();
       int answer = IDCANCEL;
       require(SUCCEEDED(TaskDialogIndirect(&dialog, &answer, nullptr, nullptr)));
       if (answer != 100) return answer == IDOK;
@@ -191,6 +207,15 @@ namespace {
       require(SUCCEEDED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&picker))));
       picker->SetOptions(FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST);
       picker->SetTitle(text(L"选择 Sunshine 安装位置", L"Choose where to install Sunshine"));
+      // First installs usually have a proposed path that doesn't exist yet.
+      for (auto parent = directory; !parent.empty(); parent = parent.parent_path()) {
+        ComPtr<IShellItem> start;
+        if (SUCCEEDED(SHCreateItemFromParsingName(parent.c_str(), nullptr, IID_PPV_ARGS(&start)))) {
+          picker->SetFolder(start.Get());
+          break;
+        }
+        if (parent == parent.root_path()) break;
+      }
       const auto picked = picker->Show(nullptr);
       if (picked == HRESULT_FROM_WIN32(ERROR_CANCELLED)) continue;
       require(SUCCEEDED(picked));
