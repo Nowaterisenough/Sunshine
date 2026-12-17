@@ -443,7 +443,7 @@ namespace platf::audio {
     OnDefaultDeviceChanged(EDataFlow flow, ERole role, LPCWSTR pwstrDeviceId) {
       if (flow == eRender) {
         default_render_device_changed_flag.store(true);
-        if (pwstrDefaultDeviceId && on_change) on_change();
+        if (pwstrDeviceId && on_change) on_change();
       }
       return S_OK;
     }
