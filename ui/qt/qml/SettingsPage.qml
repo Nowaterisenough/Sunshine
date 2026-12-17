@@ -160,7 +160,11 @@ ColumnLayout {
     ColumnLayout {
         Layout.fillWidth: true
         visible: page.category === 3 && host.connected && host.config.platform === "windows"
-        onVisibleChanged: if (visible && !host.busy) host.refreshShares()
+        // refreshShares emits stateChanged, which also drives the visible binding.
+        onVisibleChanged: if (visible) Qt.callLater(refreshSharesIfVisible)
+        function refreshSharesIfVisible() {
+            if (visible && !host.busy) host.refreshShares()
+        }
         SectionTitle { title: qsTr("共享文件夹"); description: qsTr("已配对设备可只读访问。旧共享或位置变化后需重新确认。") }
         Repeater {
             model: host.shares || []
