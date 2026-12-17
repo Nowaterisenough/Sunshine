@@ -7,9 +7,11 @@
 #include <array>
 #include <atomic>
 #include <condition_variable>
+#include <cstdint>
 #include <functional>
 #include <map>
 #include <mutex>
+#include <utility>
 #include <vector>
 
 #include "utility.h"
@@ -313,12 +315,21 @@ namespace safe {
       }
 
       if (_queue.size() == _max_elements) {
+        ++_clears;
+        _cleared_elements += _queue.size();
         _queue.clear();
       }
 
       _queue.emplace_back(std::forward<Args>(args)...);
 
       _cv.notify_all();
+    }
+
+    /// Number of times raise() cleared a full queue and total elements discarded.
+    [[nodiscard]] std::pair<std::uint64_t, std::uint64_t>
+    clear_stats() {
+      std::lock_guard ul { _lock };
+      return { _clears, _cleared_elements };
     }
 
     bool
@@ -391,6 +402,8 @@ namespace safe {
   private:
     bool _continue { true };
     std::uint32_t _max_elements;
+    std::uint64_t _clears { 0 };
+    std::uint64_t _cleared_elements { 0 };
 
     std::mutex _lock;
     std::condition_variable _cv;
