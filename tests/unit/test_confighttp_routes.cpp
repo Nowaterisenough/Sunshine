@@ -20,6 +20,7 @@
 
 #include "src/config.h"
 #include "src/confighttp/auth.h"
+#include "src/confighttp/local_auth_token.h"
 #include "src/confighttp/routes.h"
 #include "src/crypto.h"
 #include "src/file_handler.h"
@@ -174,9 +175,24 @@ TEST_F(ConfigHttpRoutes, LocaleRemainsPublicAndKeepsLegacyResponseShape) {
   EXPECT_EQ(body["locale"], config::sunshine.locale);
 }
 
-TEST_F(ConfigHttpRoutes, LocalAuthenticatedApiKeepsItsResponseShape) {
+TEST_F(ConfigHttpRoutes, LocalSharesRequireCurrentUnforwardedPanelToken) {
+  const auto previous = config::sunshine.config_file;
+  auto restore = util::fail_guard([&] { config::sunshine.config_file = previous; });
+  config::sunshine.config_file = (directory / "sunshine.conf").string();
+  const std::string path = "/api/v1/file-mapping/mappings";
   auto client = connect();
-  const auto response = client->request("GET", "/api/v1/file-mapping/mappings");
+  ASSERT_TRUE(confighttp::local_auth_token::initialize());
+  std::string first;
+  std::ifstream(directory / "local-auth.token") >> first;
+  ASSERT_EQ(first.size(), 64u);
+  EXPECT_EQ(client->request("GET", path)->status_code, "403 Forbidden");
+  EXPECT_EQ(client->request("POST", path, "{}", {{"X-Sunshine-Local-Token", "invalid"}})->status_code, "403 Forbidden");
+  EXPECT_EQ(client->request("GET", path, "", {{"X-Sunshine-Local-Token", first}, {"X-Forwarded-For", "192.0.2.1"}})->status_code, "403 Forbidden");
+  ASSERT_TRUE(confighttp::local_auth_token::initialize());
+  EXPECT_EQ(client->request("GET", path, "", {{"X-Sunshine-Local-Token", first}})->status_code, "403 Forbidden");
+  std::string current;
+  std::ifstream(directory / "local-auth.token") >> current;
+  const auto response = client->request("GET", path, "", {{"X-Sunshine-Local-Token", current}});
   EXPECT_EQ(response->status_code, "200 OK");
   const auto body = nlohmann::json::parse(response->content.string());
   EXPECT_EQ(body["ok"], true);
@@ -211,7 +227,7 @@ TEST_F(ConfigHttpRoutes, FirstRunPasswordStillRejectsCrossSiteSources) {
   auto client = connect();
   const auto response = client->request("POST", "/api/password", "{}", { { "Content-Type", "application/json" }, { "Origin", "https://evil.example" } });
   EXPECT_EQ(response->status_code, "403 Forbidden");
-  const auto unauthenticated = client->request("GET", "/api/v1/file-mapping/mappings");
+  const auto unauthenticated = client->request("GET", "/api/config");
   EXPECT_EQ(unauthenticated->status_code, "307 Temporary Redirect");
   ASSERT_NE(unauthenticated->header.find("Location"), unauthenticated->header.end());
   EXPECT_EQ(unauthenticated->header.find("Location")->second, "/welcome");

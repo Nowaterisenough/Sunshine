@@ -64,6 +64,14 @@
     "method": "POST"
   },
   {
+    "pattern": "^/api/runtime/audio$",
+    "method": "POST"
+  },
+  {
+    "pattern": "^/api/audio/devices$",
+    "method": "GET"
+  },
+  {
     "pattern": "^/api/config$",
     "method": "GET"
   },
