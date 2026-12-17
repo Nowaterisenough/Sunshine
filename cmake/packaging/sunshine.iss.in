@@ -323,7 +323,8 @@ Root: HKLM64; Subkey: "SOFTWARE\AlkaidLab\Sunshine"; ValueType: string; ValueNam
 Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\scripts\portable-autostart.ps1"" -Action CleanupLegacy"; Flags: runhidden waituntilterminated runasoriginaluser
 ; Post-install: drop explicit ACEs (inherit from parent) + clear READONLY
 ; attribute on files & dirs. The latter is what fixes the rare "Sunshine
-Filename: "{cmd}"; Parameters: "/d /c """{sys}\icacls.exe"" ""{app}"" /reset /T /C > ""{tmp}\sunshine-icacls-reset.log"" 2>&1 & ""{sys}\attrib.exe"" -R ""{app}\*.*"" /S /D > ""{tmp}\sunshine-attrib-clear.log"" 2>&1"""; StatusMsg: "{cm:StatusResetPermissions}"; Flags: runhidden waituntilterminated; Check: ShouldRepairInstallPermissions
+Filename: "{sys}\icacls.exe"; Parameters: """{app}"" /reset /T /C"; StatusMsg: "{cm:StatusResetPermissions}"; Flags: runhidden waituntilterminated logoutput; Check: ShouldRepairInstallPermissions
+Filename: "{sys}\attrib.exe"; Parameters: "-R ""{app}\*.*"" /S /D"; StatusMsg: "{cm:StatusResetPermissions}"; Flags: runhidden waituntilterminated logoutput; Check: PermissionsRepairStarted
 Filename: "{app}\scripts\update-path.bat"; Parameters: "add"; StatusMsg: "{cm:StatusUpdatePath}"; Flags: runhidden waituntilterminated
 Filename: "{app}\scripts\migrate-config.bat"; StatusMsg: "{cm:StatusMigrateConfig}"; Flags: runhidden waituntilterminated
 Filename: "{app}\scripts\add-firewall-rule.bat"; StatusMsg: "{cm:StatusFirewall}"; Flags: runhidden waituntilterminated; Components: firewall
@@ -396,7 +397,7 @@ var
   BrandTitle: TNewStaticText;
   BrandSubtitle: TNewStaticText;
   AccentBar: TBevel;
-  ExistingInnoInstall: Boolean;
+  ExistingInnoInstall, RepairPermissions: Boolean;
   UpdateAppDir: String;
   PostInstallReached, UpdateScriptExtracted, ServiceStoppedForUpdate: Boolean;
   // Set when VerifyServiceInstalled() could not confirm the SunshineService
@@ -756,27 +757,17 @@ end;
 function ShouldRepairInstallPermissions(): Boolean;
 var
   ResultCode: Integer;
-  VerifyLog, Params: String;
 begin
-  Result := False;
-  if not ExistingInnoInstall then
-    Exit;
+  if ExistingInnoInstall then
+    RepairPermissions := not Exec(ExpandConstant('{sys}\icacls.exe'),
+      '"' + ExpandConstant('{app}') + '" /verify /T /C', '', SW_HIDE, ewWaitUntilTerminated, ResultCode)
+      or (ResultCode <> 0);
+  Result := RepairPermissions;
+end;
 
-  // Verification is read-only and substantially cheaper than rewriting every
-  // ACL. Only legacy installs with malformed/non-canonical ACLs take the slow
-  // recursive reset path.
-  VerifyLog := ExpandConstant('{tmp}\sunshine-icacls-verify.log');
-  Params := '/d /c ""' + ExpandConstant('{sys}\icacls.exe') + '" "' + ExpandConstant('{app}') +
-            '" /verify /T /C > "' + VerifyLog + '" 2>&1"';
-  ResultCode := -1;
-  if not Exec(ExpandConstant('{cmd}'), Params, '', SW_HIDE,
-              ewWaitUntilTerminated, ResultCode) then
-    Result := True
-  else
-    Result := ResultCode <> 0;
-
-  if not Result then
-    DeleteFile(VerifyLog);
+function PermissionsRepairStarted(): Boolean;
+begin
+  Result := RepairPermissions;
 end;
 
 procedure ClearServiceResult();
