@@ -362,8 +362,20 @@ jobs:
           CCACHE_COMPILERCHECK: content
         run: |
           echo "::add-matcher::.github/matchers/gcc.json"
-          ninja -C build
-          ccache --show-stats
+          start=$SECONDS
+          result=0
+          ninja -C build || result=$?
+          {
+            echo "### Windows 编译与链接 $((SECONDS - start)) 秒"
+            echo '~~~'
+            ccache --show-stats
+            if [[ -f build/.ninja_log ]]; then
+              echo '耗时最长的 10 个编译对象（秒）'
+              awk -F '\t' '$4 ~ /[.]obj$/ {print ($2 - $1) / 1000, $4}' build/.ninja_log | sort -nr | sed -n '1,10p'
+            fi
+            echo '~~~'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          exit "$result"
 
       - name: Verify deployed Qt runtime
         shell: msys2 {0}

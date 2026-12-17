@@ -2,7 +2,18 @@
 # this file will also load platform specific macros
 
 add_executable(sunshine "${CMAKE_SOURCE_DIR}/src/main.cpp")
-target_sources(sunshine PRIVATE ${SUNSHINE_HOST_SOURCES} ${PLATFORM_TARGET_FILES})
+set(sunshine_host_files ${SUNSHINE_HOST_SOURCES} ${PLATFORM_TARGET_FILES})
+if(WIN32 AND BUILD_TESTS AND NOT SUNSHINE_TESTS_ENABLE_COVERAGE)
+    # These sources (including .cpp files included by the NVENC factories)
+    # use SUNSHINE_TESTS or the test suite's absolute SUNSHINE_SHADERS_DIR.
+    set(variant_pattern "/(input|logging|webhook/webhook|nvenc/win/.*|platform/windows/(display_vram|pre_encode_filter))[.]cpp$")
+    set(sunshine_variant_files ${sunshine_host_files})
+    list(FILTER sunshine_variant_files INCLUDE REGEX "${variant_pattern}")
+    list(FILTER sunshine_host_files EXCLUDE REGEX "${variant_pattern}")
+    add_library(sunshine_host_objects OBJECT ${sunshine_host_files})
+    set(sunshine_host_files ${sunshine_variant_files} $<TARGET_OBJECTS:sunshine_host_objects>)
+endif()
+target_sources(sunshine PRIVATE ${sunshine_host_files})
 if(WIN32)
     target_link_libraries(sunshine PRIVATE Pyrowave::Runtime sunshine_windows_resources)
     install(FILES "${CMAKE_SOURCE_DIR}/third-party/pyrowave/LICENSE"
@@ -73,6 +84,21 @@ if(CUDA_INHERIT_COMPILE_OPTIONS)
 endif()
 
 target_compile_options(sunshine PRIVATE $<$<COMPILE_LANGUAGE:CXX>:${SUNSHINE_COMPILE_OPTIONS}>;$<$<COMPILE_LANGUAGE:CUDA>:${SUNSHINE_COMPILE_OPTIONS_CUDA};-std=c++17>)  # cmake-lint: disable=C0301
+
+if(TARGET sunshine_host_objects)
+    # Use the host compile environment, including generated adapter headers.
+    set_target_properties(sunshine_host_objects PROPERTIES CXX_STANDARD 23)
+    foreach(prop IN ITEMS COMPILE_OPTIONS COMPILE_DEFINITIONS INCLUDE_DIRECTORIES LINK_LIBRARIES)
+        get_target_property(host_value sunshine ${prop})
+        if(host_value)
+            set_property(TARGET sunshine_host_objects PROPERTY ${prop} "${host_value}")
+        endif()
+    endforeach()
+    get_target_property(host_dependencies sunshine MANUALLY_ADDED_DEPENDENCIES)
+    if(host_dependencies)
+        add_dependencies(sunshine_host_objects ${host_dependencies})
+    endif()
+endif()
 
 # Homebrew build fails the vite build if we set these environment variables
 if(${SUNSHINE_BUILD_HOMEBREW})

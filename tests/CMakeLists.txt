@@ -801,8 +801,7 @@ if (WIN32)
 endif ()
 
 set(SUNSHINE_SOURCES
-        ${SUNSHINE_HOST_SOURCES}
-        ${PLATFORM_TARGET_FILES}
+        ${sunshine_host_files}
         ${CMAKE_SOURCE_DIR}/third-party/moonlight-common-c/src/Ds5HapticsIrStream.c)
 
 add_executable(${PROJECT_NAME} ${TEST_SOURCES})
