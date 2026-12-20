@@ -36,8 +36,8 @@ SunshineClient::SunshineClient(QObject *parent, QNetworkAccessManager *network) 
     m_poll.setInterval(5000);
     connect(&m_poll, &QTimer::timeout, this, [this] {
         if (m_busy || m_refreshing) return;
-        if (m_connected) refreshSessions();
-        else if (!m_setupRequired) refresh();
+        if (connected()) refreshSessions();
+        else if (m_state == State::Disconnected) refresh();
     });
 }
 
@@ -55,7 +55,10 @@ void SunshineClient::setPort(int port) {
     if (dirty()) { notify(tr("请先保存或放弃设置修改，再切换连接端口。"), true); return; }
     ++m_generation;
     m_port = port;
-    m_connected = m_setupRequired = m_refreshing = m_polling = m_loadingLogs = false;
+    m_authorization.clear();
+    m_state = State::Disconnected;
+    m_refreshing = m_polling = m_loadingLogs = false;
+    clearNotice();
     m_shares = {}; m_audioOutputs = {}; emit sharesChanged(); emit audioOutputsChanged();
     m_config = {}; m_apps = {}; m_clients = {}; m_sessions = {}; m_logs.clear();
     QSettings().setValue("host/port", port);
@@ -81,6 +84,7 @@ void SunshineClient::request(const QByteArray &method, const QString &path, cons
     const QUrl url(QString("https://127.0.0.1:%1%2").arg(m_port).arg(path));
     QNetworkRequest req(url);
     req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
+    if (!m_authorization.isEmpty()) req.setRawHeader("Authorization", m_authorization);
     req.setTransferTimeout(10000);
     if (path.startsWith("/api/v1/file-mapping/")) {
         // Resolve on every request so a host restart or session change rotates access.
@@ -118,11 +122,20 @@ void SunshineClient::request(const QByteArray &method, const QString &path, cons
         QJsonObject object;
         if (status >= 300 && status < 400) {
             const auto redirect = reply->attribute(QNetworkRequest::RedirectionTargetAttribute).toUrl();
-            m_setupRequired = redirect.path() == "/welcome";
-            error = m_setupRequired ? tr("首次使用，请在“连接设置”中创建管理账户。") : tr("主机返回了不支持的重定向。");
+            m_state = redirect.path() == "/welcome" ? State::Setup : State::Disconnected;
+            error = setupRequired() ? tr("首次使用，请在“连接设置”中创建管理账户。") : tr("主机返回了不支持的重定向。");
+        } else if (status == 401) {
+            const auto challenge = reply->rawHeader("WWW-Authenticate").trimmed();
+            if (challenge.toLower().startsWith("basic ")) {
+                m_state = State::Login;
+                error = m_authorization.isEmpty() ? tr("请使用已有的 Sunshine 管理账户登录。")
+                                                  : tr("用户名或密码有误，请重新登录。");
+            } else {
+                m_state = State::Disconnected;
+                error = tr("主机拒绝了本地访问，请检查 Sunshine 的访问设置。");
+            }
         } else if (reply->error() != QNetworkReply::NoError || status < 200 || status >= 300) {
             error = status == 0 ? tr("尚未连接本机 Sunshine。请启动主机或检查连接端口。") :
-                    status == 401 ? tr("主机拒绝了本地访问，请检查 Sunshine 的访问设置。") :
                     tr("无法完成请求：%1（HTTP %2）").arg(reply->errorString()).arg(status);
         } else if (!text) {
             QJsonParseError parse;
@@ -138,12 +151,13 @@ void SunshineClient::request(const QByteArray &method, const QString &path, cons
         }
         if (!error.isEmpty()) {
             if (status == 0 || status == 401 || (status >= 300 && status < 400)) {
-                m_connected = false;
+                if (status == 0) m_state = State::Disconnected;
+                m_authorization.clear();
                 m_sessions = {};
                 emit sessionsChanged();
             }
             emit stateChanged();
-            if (!quiet || m_setupRequired) notify(error, true);
+            if (!quiet || setupRequired() || loginRequired()) notify(error, true);
         }
         callback(error.isEmpty(), object, data);
     });
@@ -152,11 +166,18 @@ void SunshineClient::request(const QByteArray &method, const QString &path, cons
 void SunshineClient::refresh() {
     if (m_refreshing || m_busy) return;
     m_refreshing = true;
-    request("GET", "/api/config", {}, [this](bool ok, const QJsonObject &obj, const QByteArray &) {
+    const bool loggingIn = loginRequired() && !m_authorization.isEmpty();
+    if (loggingIn) {
+        m_busy = true;
+        clearNotice();
+        emit stateChanged();
+    }
+    request("GET", "/api/config", {}, [this, loggingIn](bool ok, const QJsonObject &obj, const QByteArray &) {
         m_refreshing = false;
-        m_connected = ok;
+        if (loggingIn) m_busy = false;
         if (ok) {
-            m_setupRequired = false;
+            if (loginRequired() || setupRequired()) clearNotice();
+            m_state = State::Connected;
             if (!dirty()) { m_config = obj; emit configChanged(); }
             loadApps(); loadClients(); refreshSessions();
             if (obj.value("platform").toString() == "windows") {
@@ -165,6 +186,9 @@ void SunshineClient::refresh() {
                     emit audioOutputsChanged();
                 }, true);
             }
+        } else if (connected() || loggingIn) {
+            m_authorization.clear();
+            if (connected()) m_state = State::Disconnected;
         }
         emit stateChanged();
     }, m_poll.isActive());
@@ -213,7 +237,7 @@ void SunshineClient::loadClients() {
     });
 }
 void SunshineClient::refreshSessions() {
-    if (!m_connected || m_polling) return;
+    if (!connected() || m_polling) return;
     m_polling = true;
     request("GET", "/api/runtime/sessions", {}, [this](bool ok, const QJsonObject &obj, const QByteArray &) {
         m_polling = false;
@@ -223,7 +247,7 @@ void SunshineClient::refreshSessions() {
     }, true);
 }
 void SunshineClient::refreshLogs() {
-    if (!m_connected || m_loadingLogs) return;
+    if (!connected() || m_loadingLogs) return;
     m_loadingLogs = true;
     request("GET", "/api/logs", {}, [this](bool ok, const QJsonObject &, const QByteArray &data) {
         m_loadingLogs = false;
@@ -236,7 +260,7 @@ QString SunshineClient::value(const QString &key, const QString &fallback) const
     return m_config.contains(key) ? scalar(m_config.value(key)) : fallback;
 }
 void SunshineClient::setValue(const QString &key, const QString &value) {
-    if (m_busy || !m_connected) return;
+    if (m_busy || !connected()) return;
     if (scalar(m_config.value(key)) == value) m_edits.remove(key);
     else m_edits.insert(key, value);
     emit configChanged();
@@ -257,7 +281,7 @@ QJsonObject SunshineClient::writableConfig(const QJsonObject &source) {
 
 bool SunshineClient::beginMutation() {
     if (m_busy) return false;
-    if (!m_connected && !m_setupRequired) { notify(tr("请先连接本机 Sunshine 服务。"), true); return false; }
+    if (!connected() && !setupRequired()) { notify(tr("请先连接本机 Sunshine 服务。"), true); return false; }
     m_busy = true; clearNotice(); emit stateChanged(); return true;
 }
 void SunshineClient::endMutation() { m_busy = false; emit stateChanged(); }
@@ -344,13 +368,26 @@ void SunshineClient::setClientEnabled(const QString &uuid, bool enabled) {
     mutate("/api/clients/update", {{"uuid", uuid}, {"enabled", enabled}}, "clients");
 }
 void SunshineClient::setup(const QString &username, const QString &password, const QString &confirmation) {
-    if (!m_setupRequired) return;
+    if (!setupRequired()) return;
     if (username.trimmed().isEmpty() || username.toUtf8().size() > 128 || password.isEmpty() ||
         password.toUtf8().size() > 256 || password != confirmation) {
         notify(tr("请输入有效用户名，确保两次密码一致且非空。"), true); return;
     }
     mutate("/api/password", {{"newUsername", username.trimmed()}, {"newPassword", password},
            {"confirmNewPassword", confirmation}}, "setup");
+}
+void SunshineClient::login(const QString &username, const QString &password) {
+    if (!loginRequired() || m_refreshing || m_busy) return;
+    const QString user = username.trimmed();
+    if (user.isEmpty() || user.contains(':') || password.isEmpty()) {
+        notify(tr("请输入用户名和密码，用户名中不能包含冒号。"), true);
+        return;
+    }
+    // Discard late responses from the previous session before sending the new credentials.
+    ++m_generation;
+    m_polling = m_loadingLogs = false;
+    m_authorization = "Basic " + (user + ':' + password).toUtf8().toBase64();
+    refresh();
 }
 void SunshineClient::stopSessions() { mutate("/api/runtime/sessions/stop", {}, "stop"); }
 void SunshineClient::restart() {
@@ -361,7 +398,7 @@ void SunshineClient::restart() {
         [this, nextPort](bool ok, const QJsonObject &, const QByteArray &) {
             endMutation();
             if (!ok) return;
-            m_connected = false; m_sessions = {}; emit stateChanged(); emit sessionsChanged();
+            m_state = State::Disconnected; m_sessions = {}; emit stateChanged(); emit sessionsChanged();
             notify(tr("主机已接受重启请求，正在等待重新连接。"));
             emit operationSucceeded("restart");
             QTimer::singleShot(1800, this, [this, nextPort] { setPort(nextPort); refresh(); });
@@ -369,7 +406,7 @@ void SunshineClient::restart() {
 }
 
 void SunshineClient::startHost() {
-    if (m_connected) return;
+    if (m_state != State::Disconnected) return;
     QString path = m_executable;
     if (path.isEmpty()) {
         QDir directory(QCoreApplication::applicationDirPath());

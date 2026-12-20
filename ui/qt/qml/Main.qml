@@ -44,7 +44,7 @@ ApplicationWindow {
     Component.onCompleted: Theme.dark = forceLight ? false : forceDark || preferences.magpieDarkTheme
     onClosing: function(close) { if (trayAvailable && !quitting) { close.accepted = false; root.hide() } }
     onPageIndexChanged: { if (scroll.contentItem) scroll.contentItem.contentY = 0 }
-    Connections { target: host; function onStateChanged() { if (host.setupRequired) root.pageIndex = 6 } }
+    Connections { target: host; function onStateChanged() { if (host.setupRequired || host.loginRequired) root.pageIndex = 6 } }
 
     Rectangle { anchors.fill: parent; radius: root.visibility === Window.Maximized ? 0 : Theme.windowRadius; color: Theme.background }
     WindowChrome {

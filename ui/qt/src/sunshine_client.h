@@ -14,6 +14,7 @@ class SunshineClient : public QObject {
     Q_PROPERTY(bool connected READ connected NOTIFY stateChanged)
     Q_PROPERTY(bool busy READ busy NOTIFY stateChanged)
     Q_PROPERTY(bool setupRequired READ setupRequired NOTIFY stateChanged)
+    Q_PROPERTY(bool loginRequired READ loginRequired NOTIFY stateChanged)
     Q_PROPERTY(bool dirty READ dirty NOTIFY configChanged)
     Q_PROPERTY(QString notice READ notice NOTIFY noticeChanged)
     Q_PROPERTY(bool noticeIsError READ noticeIsError NOTIFY noticeChanged)
@@ -29,9 +30,10 @@ class SunshineClient : public QObject {
 
 public:
     explicit SunshineClient(QObject *parent = nullptr, QNetworkAccessManager *network = nullptr);
-    bool connected() const { return m_connected; }
+    bool connected() const { return m_state == State::Connected; }
     bool busy() const { return m_busy; }
-    bool setupRequired() const { return m_setupRequired; }
+    bool setupRequired() const { return m_state == State::Setup; }
+    bool loginRequired() const { return m_state == State::Login; }
     bool dirty() const { return !m_edits.isEmpty(); }
     QString notice() const { return m_notice; }
     bool noticeIsError() const { return m_noticeIsError; }
@@ -64,6 +66,7 @@ public:
     Q_INVOKABLE void renameClient(const QString &uuid, const QString &name);
     Q_INVOKABLE void setClientEnabled(const QString &uuid, bool enabled);
     Q_INVOKABLE void setup(const QString &username, const QString &password, const QString &confirmation);
+    Q_INVOKABLE void login(const QString &username, const QString &password);
     Q_INVOKABLE void stopSessions();
     Q_INVOKABLE void restart();
     Q_INVOKABLE void startHost();
@@ -106,6 +109,9 @@ private:
     QString m_notice, m_logs, m_executable;
     int m_port = 47990;
     int m_generation = 0;
-    bool m_connected = false, m_busy = false, m_setupRequired = false;
+    enum class State { Disconnected, Setup, Login, Connected };
+    State m_state = State::Disconnected;
+    QByteArray m_authorization;
+    bool m_busy = false;
     bool m_noticeIsError = false, m_refreshing = false, m_polling = false, m_loadingLogs = false;
 };

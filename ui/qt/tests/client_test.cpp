@@ -14,6 +14,7 @@ struct Response {
     int code = 200;
     int delay = 0;
     QString redirect;
+    QByteArray challenge;
 };
 
 class Reply : public QNetworkReply {
@@ -22,6 +23,7 @@ public:
         setRequest(request); setUrl(request.url());
         setAttribute(QNetworkRequest::HttpStatusCodeAttribute, spec.code);
         if (!spec.redirect.isEmpty()) setAttribute(QNetworkRequest::RedirectionTargetAttribute, QUrl(spec.redirect));
+        if (!spec.challenge.isEmpty()) setRawHeader("WWW-Authenticate", spec.challenge);
         if (spec.code >= 400) setError(QNetworkReply::ContentAccessDenied, "HTTP error");
         open(QIODevice::ReadOnly | QIODevice::Unbuffered);
         QTimer::singleShot(spec.delay, this, [this] { setFinished(true); emit readyRead(); emit finished(); });
@@ -117,6 +119,40 @@ private slots:
         Network net; SunshineClient client(nullptr, &net);
         net.enqueue("GET /api/config", {{}, 307, 0, "/welcome"});
         client.refresh(); QTRY_VERIFY(client.setupRequired()); QVERIFY(!client.connected());
+        QCOMPARE(net.calls.size(), 1);
+    }
+    void existingAccountReplacesSetupAndCanRetryLogin() {
+        Network net; SunshineClient client(nullptr, &net);
+        const Response login{{}, 401, 0, {}, R"(Basic realm="Sunshine Gamestream Host", charset="UTF-8")"};
+        net.enqueue("GET /api/config", {{}, 307, 0, "/welcome"});
+        client.refresh(); QTRY_VERIFY(client.setupRequired());
+        net.enqueue("POST /api/password", login);
+        client.setup("user", "pass", "pass");
+        QTRY_VERIFY(client.loginRequired());
+        QVERIFY(!client.setupRequired());
+        net.enqueue("GET /api/config", login);
+        client.login("user", "wrong");
+        QTRY_VERIFY(!client.busy());
+        QVERIFY(client.loginRequired());
+        QVERIFY(client.noticeIsError());
+        client.login("user", "测试:pass");
+        QTRY_VERIFY(client.connected());
+        QVERIFY(!client.loginRequired());
+        QVERIFY(client.notice().isEmpty());
+        QCOMPARE(net.count("POST", "/api/password"), 1);
+        const QByteArray expected = "Basic " + QStringLiteral("user:测试:pass").toUtf8().toBase64();
+        QCOMPARE(net.calls.last().request.rawHeader("Authorization"), expected);
+        client.setPort(49990);
+        QVERIFY(!net.calls.last().request.hasRawHeader("Authorization"));
+        QTRY_VERIFY(client.connected());
+    }
+    void unsupportedChallengeDoesNotCollectCredentials() {
+        Network net; SunshineClient client(nullptr, &net);
+        net.enqueue("GET /api/config", {{}, 401, 0, {}, "Bearer"});
+        client.refresh(); QTRY_VERIFY(client.noticeIsError());
+        QVERIFY(!client.setupRequired());
+        QVERIFY(!client.loginRequired());
+        client.login("user", "pass");
         QCOMPARE(net.calls.size(), 1);
     }
     void malformedJsonDoesNotConnect() {
