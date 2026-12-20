@@ -180,11 +180,59 @@ private slots:
     void pinValidationAndRequestContract() {
         Network net; SunshineClient client(nullptr, &net);
         client.refresh(); QTRY_VERIFY(client.connected());
+        net.enqueue("GET /api/pin", {{}, 444});
         client.pair("12ab", "TV"); QCOMPARE(net.count("POST", "/api/pin"), 0);
         client.pair("123456", "TV"); QCOMPARE(net.count("POST", "/api/pin"), 0);
         client.pair("1234", "TV"); QTRY_COMPARE(net.count("POST", "/api/pin"), 1);
         const auto call = *std::find_if(net.calls.begin(), net.calls.end(), [](const Network::Call &c) { return c.method == "POST"; });
         QCOMPARE(call.body.value("pin").toString(), "1234"); QCOMPARE(call.body.value("name").toString(), "TV");
+        QVERIFY(!call.body.contains("pairing_id"));
+    }
+    void upstreamPinIncludesPendingIdAndPreservesLeadingZeros() {
+        Network net; SunshineClient client(nullptr, &net);
+        client.refresh(); QTRY_VERIFY(client.connected());
+        net.enqueue("GET /api/pin", {R"({"pairings":[{"id":"0123456789abcdef0123456789abcdef","name":"Moonlight"}]})"});
+        QSignalSpy success(&client, &SunshineClient::operationSucceeded);
+        client.pair("0123", " TV ");
+        client.pair("0123", " TV ");
+        QTRY_COMPARE(success.size(), 1);
+        QCOMPARE(net.count("POST", "/api/pin"), 1);
+        for (const auto &call : net.calls) {
+            if (call.method != "POST") continue;
+            QCOMPARE(call.body.value("pairing_id").toString(), "0123456789abcdef0123456789abcdef");
+            QCOMPARE(call.body.value("pin").toString(), "0123");
+            QCOMPARE(call.body.value("name").toString(), "TV");
+        }
+    }
+    void staleOrAmbiguousRequestNeverPairsAnotherDevice() {
+        Network net; SunshineClient client(nullptr, &net);
+        client.refresh(); QTRY_VERIFY(client.connected());
+        const Response both{R"({"pairings":[{"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},{"id":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}]})"};
+        net.enqueue("GET /api/pin", both);
+        QSignalSpy selection(&client, &SunshineClient::pairingSelectionRequired);
+        client.pair("1234", "TV");
+        QTRY_COMPARE(selection.size(), 1);
+        net.enqueue("GET /api/pin", {R"({"pairings":[{"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}]})"});
+        client.pair("1234", "TV", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb");
+        QTRY_VERIFY(!client.busy());
+        QVERIFY(client.noticeIsError());
+        QCOMPARE(net.count("POST", "/api/pin"), 0);
+        net.enqueue("GET /api/pin", both);
+        client.pair("1234", "TV", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb");
+        QTRY_COMPARE(net.count("POST", "/api/pin"), 1);
+    }
+    void missingOrInvalidPairingDoesNotFallBackToLegacyPost() {
+        Network net; SunshineClient client(nullptr, &net);
+        client.refresh(); QTRY_VERIFY(client.connected());
+        net.enqueue("GET /api/pin", {R"({"pairings":[]})"});
+        net.enqueue("GET /api/pin", {R"({"pairings":[{"id":"invalid"}]})"});
+        net.enqueue("GET /api/pin", {{}, 500});
+        for (int i = 0; i < 3; ++i) {
+            client.pair("1234", "TV");
+            QTRY_VERIFY(!client.busy());
+            QVERIFY(client.noticeIsError());
+        }
+        QCOMPARE(net.count("POST", "/api/pin"), 0);
     }
     void lateReplyFromOldPortIsIgnored() {
         Network net; SunshineClient client(nullptr, &net);

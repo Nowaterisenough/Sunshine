@@ -85,7 +85,8 @@ void SunshineClient::request(const QByteArray &method, const QString &path, cons
     QNetworkRequest req(url);
     req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
     if (!m_authorization.isEmpty()) req.setRawHeader("Authorization", m_authorization);
-    req.setTransferTimeout(10000);
+    // Upstream waits for the Moonlight handshake before acknowledging the PIN.
+    req.setTransferTimeout(path == "/api/pin" && method == "POST" ? 30000 : 10000);
     if (path.startsWith("/api/v1/file-mapping/")) {
         // Resolve on every request so a host restart or session change rotates access.
 #ifdef Q_OS_WIN
@@ -118,6 +119,12 @@ void SunshineClient::request(const QByteArray &method, const QString &path, cons
         if (generation != m_generation) return;
         const auto data = reply->readAll();
         const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        // Foundation exposes only POST /api/pin and returns 444 for unknown GET routes.
+        // An absent endpoint is distinct from a supported one with no pending requests.
+        if (method == "GET" && path == "/api/pin" && (status == 404 || status == 405 || status == 444)) {
+            callback(true, {}, {});
+            return;
+        }
         QString error;
         QJsonObject object;
         if (status >= 300 && status < 400) {
@@ -146,6 +153,8 @@ void SunshineClient::request(const QByteArray &method, const QString &path, cons
                 object = document.object();
                 if (failedStatus(object.value("status")) || failedStatus(object.value("success"))) {
                     error = object.value("error").toString(object.value("status_message").toString(tr("操作未成功，请检查主机日志。")));
+                    if (path == "/api/pin" && !object.contains("error"))
+                        error = tr("配对未完成，请在 Moonlight 中重新发起配对并输入新的 PIN。");
                 }
             }
         }
@@ -348,16 +357,58 @@ void SunshineClient::changeApp(int index, const QVariantMap &fields, bool remove
 
 void SunshineClient::mutate(const QString &path, const QJsonObject &body, const QString &operation) {
     if (!beginMutation()) return;
+    postMutation(path, body, operation);
+}
+void SunshineClient::postMutation(const QString &path, const QJsonObject &body, const QString &operation) {
     request("POST", path, body, [this, operation](bool ok, const QJsonObject &, const QByteArray &) {
         endMutation();
         if (ok) { notify(tr("操作已完成。")); emit operationSucceeded(operation); refresh(); }
     });
 }
-void SunshineClient::pair(const QString &pin, const QString &name) {
-    if (!QRegularExpression("^[0-9]{4}$").match(pin).hasMatch() || name.trimmed().isEmpty() || name.toUtf8().size() > 256) {
+void SunshineClient::pair(const QString &pin, const QString &name, const QString &pairingId) {
+    const QString device = name.trimmed();
+    if (!QRegularExpression("^[0-9]{4}$").match(pin).hasMatch() || device.isEmpty() || device.toUtf8().size() > 256) {
         notify(tr("请输入 4 位数字 PIN 和设备名称。"), true); return;
     }
-    mutate("/api/pin", {{"pin", pin}, {"name", name.trimmed()}}, "pair");
+    if (!connected() || !beginMutation()) return;
+    request("GET", "/api/pin", {}, [this, pin, device, pairingId](bool ok, const QJsonObject &obj, const QByteArray &data) {
+        if (!ok || !connected()) { endMutation(); return; }
+        QJsonObject body{{"pin", pin}, {"name", device}};
+        if (data.isEmpty() && pairingId.isEmpty()) {
+            postMutation("/api/pin", body, "pair");
+            return;
+        }
+        const auto pending = obj.value("pairings").toArray();
+        if (pending.isEmpty()) {
+            endMutation();
+            notify(tr("没有待配对的设备。请在 Moonlight 中重新发起配对，并保持 PIN 窗口打开。"), true);
+            return;
+        }
+        if (device.toUtf8().size() > 128) {
+            endMutation();
+            notify(tr("设备名称不能超过 128 个字节，请缩短名称后重试。"), true);
+            return;
+        }
+        static const QRegularExpression validId("^[0-9a-fA-F]{32}$");
+        QString selected;
+        for (const auto &entry : pending) {
+            const auto id = entry.toObject().value("id").toString();
+            if (!validId.match(id).hasMatch()) {
+                endMutation();
+                notify(tr("主机返回的配对请求无效，请重新发起配对。"), true);
+                return;
+            }
+            if (id == pairingId || (pending.size() == 1 && pairingId.isEmpty())) selected = id;
+        }
+        if (selected.isEmpty()) {
+            endMutation();
+            if (pairingId.isEmpty()) emit pairingSelectionRequired(pending.toVariantList());
+            else notify(tr("所选设备的配对请求已失效，请重新发起配对。"), true);
+            return;
+        }
+        body["pairing_id"] = selected;
+        postMutation("/api/pin", body, "pair");
+    });
 }
 void SunshineClient::unpair(const QString &uuid) { mutate("/api/clients/unpair", {{"uuid", uuid}}, "clients"); }
 void SunshineClient::renameClient(const QString &uuid, const QString &name) {

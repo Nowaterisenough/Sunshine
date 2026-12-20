@@ -48,6 +48,29 @@ ColumnLayout {
         }
     }
     PanelDialog {
+        id: selectPairing
+        parent: Overlay.overlay; anchors.centerIn: parent; modal: true
+        title: qsTr("选择发起配对的设备")
+        width: 420
+        contentItem: Choice {
+            id: requests
+            textRole: "label"
+            valueRole: "id"
+            displayText: currentIndex < 0 ? qsTr("请选择设备") : currentText
+        }
+        footer: DialogActions {
+            PanelButton { text: qsTr("取消"); onClicked: selectPairing.close() }
+            PanelButton {
+                text: qsTr("配对"); primary: true
+                enabled: requests.currentIndex >= 0 && host.connected && !host.busy
+                onClicked: {
+                    selectPairing.close()
+                    host.pair(pin.text, deviceName.text, requests.currentValue)
+                }
+            }
+        }
+    }
+    PanelDialog {
         id: confirm
         width: 420
         parent: Overlay.overlay; anchors.centerIn: parent; modal: true
@@ -67,5 +90,19 @@ ColumnLayout {
             PanelButton { text: qsTr("保存"); primary: true; enabled: !host.busy && newName.text.trim() !== ""; onClicked: host.renameClient(page.selectedUuid, newName.text) }
         }
     }
-    Connections { target: host; function onOperationSucceeded(operation) { if (operation === "pair") { pin.text = ""; deviceName.text = "" } if (operation === "clients") rename.close() } }
+    Connections {
+        target: host
+        function onPairingSelectionRequired(pending) {
+            requests.model = pending.map(entry => ({
+                id: entry.id,
+                label: (entry.name || qsTr("未命名设备")) + " · " + entry.address
+            }))
+            requests.currentIndex = -1
+            selectPairing.open()
+        }
+        function onOperationSucceeded(operation) {
+            if (operation === "pair") { pin.text = ""; deviceName.text = "" }
+            if (operation === "clients") rename.close()
+        }
+    }
 }

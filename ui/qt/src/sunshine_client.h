@@ -61,7 +61,7 @@ public:
     Q_INVOKABLE void saveConfig();
     Q_INVOKABLE void saveApp(int index, const QVariantMap &fields);
     Q_INVOKABLE void deleteApp(int index);
-    Q_INVOKABLE void pair(const QString &pin, const QString &name);
+    Q_INVOKABLE void pair(const QString &pin, const QString &name, const QString &pairingId = {});
     Q_INVOKABLE void unpair(const QString &uuid);
     Q_INVOKABLE void renameClient(const QString &uuid, const QString &name);
     Q_INVOKABLE void setClientEnabled(const QString &uuid, bool enabled);
@@ -82,6 +82,7 @@ signals:
     void appsChanged();
     void appListInvalidated();
     void clientsChanged();
+    void pairingSelectionRequired(const QVariantList &requests);
     void sessionsChanged();
     void logsChanged();
     void noticeChanged();
@@ -95,6 +96,7 @@ private:
     void endMutation();
     void notify(const QString &text, bool error = false);
     void mutate(const QString &path, const QJsonObject &body, const QString &operation);
+    void postMutation(const QString &path, const QJsonObject &body, const QString &operation);
     void loadApps();
     void loadClients();
     void updateShares(const QString &id, const QString &path);
