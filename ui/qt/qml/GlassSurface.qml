@@ -3,33 +3,21 @@ import QtQuick
 Rectangle {
     id: glass
     property bool selected: false
-    property bool frosted: selected
     property bool highlighted: false
-    property bool overImage: false
-    readonly property bool dark: Theme.dark || overImage
     radius: height / 2
-    color: selected ? (dark ? "#37ffffff" : "#d9ffffff")
-                    : frosted ? (dark ? "#10ffffff" : "#66ffffff")
-                    : highlighted ? (dark ? "#2bffffff" : "#d0ffffff")
-                                  : (dark ? "#12ffffff" : "#80ffffff")
-    border.color: dark ? (selected ? "#4bffffff" : "#29ffffff") : "#20051e40"
-    Behavior on color { ColorAnimation { duration: Theme.motion ? 150 : 0 } }
+    color: selected ? (Theme.dark ? "#46e2f2ff" : "#e0ffffff")
+                    : highlighted ? (Theme.dark ? "#1cffffff" : "#cfffffff")
+                                  : (Theme.dark ? "#0cffffff" : "#70ffffff")
+    border.color: Theme.dark ? (selected ? "#62ebf2ff" : "#2affffff") : Theme.border
+    Behavior on color { ColorAnimation { duration: Theme.motion ? 180 : 0 } }
     Rectangle {
         anchors.fill: parent
         radius: parent.radius
         gradient: Gradient {
             orientation: glass.selected ? Gradient.Horizontal : Gradient.Vertical
-            GradientStop { position: 0; color: glass.frosted ? "#15ffffff" : glass.dark ? "#18ffffff" : "#55ffffff" }
-            GradientStop { position: 0.6; color: glass.frosted ? "#09ffffff" : "#00ffffff" }
-            GradientStop { position: 1; color: glass.frosted ? "#00ffffff" : "#08ffffff" }
+            GradientStop { position: 0; color: glass.selected ? "#1affffff" : "#11ffffff" }
+            GradientStop { position: 0.45; color: glass.selected ? "#0affffff" : "#03ffffff" }
+            GradientStop { position: 1; color: glass.selected ? "#00ffffff" : "#09ffffff" }
         }
-    }
-    Rectangle {
-        visible: !glass.frosted
-        anchors.top: parent.top
-        anchors.horizontalCenter: parent.horizontalCenter
-        width: Math.max(0, parent.width - parent.radius * 2)
-        height: 1
-        color: "#30ffffff"
     }
 }

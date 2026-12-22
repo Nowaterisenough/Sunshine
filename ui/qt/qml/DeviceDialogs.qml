@@ -44,21 +44,21 @@ Item {
     PanelDialog {
         id: pairing
         title: qsTr("配对设备")
-        parent: Overlay.overlay; anchors.centerIn: parent; modal: true; width: 400
+        parent: Overlay.overlay; anchors.centerIn: parent; modal: true; width: 430
         contentItem: ColumnLayout {
-            spacing: 10
+            spacing: 7
             Label { text: qsTr("设备名称") }
             Field {
-                id: deviceName; objectName: "pairName"; Layout.fillWidth: true
-                enabled: !host.busy; placeholderText: qsTr("设备名称")
+                id: deviceName; inDialog: true; objectName: "pairName"; Layout.fillWidth: true
+                enabled: !host.busy; placeholderText: qsTr("例如 iPhone")
                 onAccepted: pin.forceActiveFocus()
             }
-            Label { text: qsTr("Moonlight 配对码") }
+            Label { text: qsTr("Moonlight 配对码"); Layout.topMargin: 11 }
             Field {
-                id: pin; objectName: "pairPin"; Layout.fillWidth: true
+                id: pin; inDialog: true; objectName: "pairPin"; Layout.fillWidth: true
                 enabled: !host.busy; placeholderText: "0000"; maximumLength: 4
-                horizontalAlignment: Text.AlignHCenter; implicitHeight: 48
-                font.pixelSize: 22; font.letterSpacing: 8
+                horizontalAlignment: Text.AlignHCenter; implicitHeight: 56
+                font.pixelSize: 24; font.letterSpacing: 15; leftPadding: 27
                 validator: RegularExpressionValidator { regularExpression: /[0-9]{4}/ }
                 inputMethodHints: Qt.ImhDigitsOnly | Qt.ImhSensitiveData
                 onAccepted: if (submit.enabled) submit.click()
@@ -104,20 +104,21 @@ Item {
         parent: Overlay.overlay; anchors.centerIn: parent; modal: true
         title: page.removing ? qsTr("取消此设备的配对？") : qsTr("停用此设备？")
         standardButtons: Dialog.Ok | Dialog.Cancel
+        destructive: true; confirmText: page.removing ? qsTr("取消配对") : qsTr("停用")
         contentItem: Label { text: page.removing ? qsTr("当前连接将中断，再次连接需要重新配对。") : qsTr("当前连接将中断。重新启用后可再次连接。"); wrapMode: Text.Wrap }
         onAccepted: { if (page.removing) host.unpair(page.selectedUuid); else host.setClientEnabled(page.selectedUuid, false) }
     }
     PanelDialog {
         id: rename
-        width: 400
+        width: 430
         parent: Overlay.overlay; anchors.centerIn: parent; modal: true
         title: qsTr("设备设置")
         contentItem: ColumnLayout {
-            spacing: 10
+            spacing: 7
             Label { text: qsTr("设备名称") }
-            Field { id: newName; Layout.fillWidth: true; enabled: !host.busy }
+            Field { id: newName; inDialog: true; Layout.fillWidth: true; enabled: !host.busy }
             RowLayout {
-                Layout.fillWidth: true
+                Layout.fillWidth: true; Layout.topMargin: 22; Layout.bottomMargin: 11
                 Label { text: qsTr("允许连接"); Layout.fillWidth: true }
                 Toggle {
                     Accessible.name: qsTr("允许连接")
@@ -132,11 +133,10 @@ Item {
             PanelText { visible: host.noticeIsError; text: host.notice; color: Theme.danger; Layout.fillWidth: true; wrapMode: Text.Wrap }
         }
         footer: DialogActions {
-            PanelButton {
-                text: qsTr("取消配对"); destructive: true; subtle: true
-                enabled: host.connected && !host.busy && !!page.selectedDevice
-                onClicked: page.requestConfirmation(page.selectedDevice, true)
-            }
+            removeText: qsTr("取消配对")
+            removeIcon: "unlink"
+            removeEnabled: host.connected && !host.busy && !!page.selectedDevice
+            onRemoveRequested: page.requestConfirmation(page.selectedDevice, true)
             PanelButton { text: qsTr("取消"); enabled: !host.busy; onClicked: rename.close() }
             PanelButton {
                 text: qsTr("保存"); primary: true

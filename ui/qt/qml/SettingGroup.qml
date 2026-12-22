@@ -5,8 +5,8 @@ Rectangle {
     default property alias rows: column.data
     implicitHeight: column.implicitHeight + 2
     Layout.fillWidth: true
-    color: Theme.card
-    radius: 17
+    color: Theme.fill
+    radius: 22
     border.color: Theme.border
     ColumnLayout {
         id: column

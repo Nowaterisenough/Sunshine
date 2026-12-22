@@ -24,6 +24,8 @@ ApplicationWindow {
     Connections { target: root.updates; function onAutomaticNotesPending() { root.showUpgradeOnce() } }
     ReleaseNotesDialog { id: releaseNotes; host: root.host; updates: root.updates }
     readonly property bool settingsVisible: [3, 5, 6, 8].includes(pageIndex)
+    readonly property bool compact: height <= 720
+    readonly property int gutter: Math.max(Math.round((width - 1180) / 2), width <= 970 ? 24 : Math.round(width * (compact ? 0.03 : 0.047)))
     width: 1004; height: 631
     minimumWidth: 720; minimumHeight: 480
     visible: true
@@ -43,7 +45,9 @@ ApplicationWindow {
     Settings { id: preferences; property bool magpieDarkTheme: true }
     Component.onCompleted: Theme.dark = forceLight ? false : forceDark || preferences.magpieDarkTheme
     onClosing: function(close) { if (trayAvailable && !quitting) { close.accepted = false; root.hide() } }
-    onPageIndexChanged: { if (scroll.contentItem) scroll.contentItem.contentY = 0 }
+    onPageIndexChanged: {
+        if (scroll.contentItem) scroll.contentItem.contentY = 0
+    }
     Connections { target: host; function onStateChanged() { if (host.setupRequired || host.loginRequired) root.pageIndex = 6 } }
 
     function showVideoSettings() {
@@ -54,9 +58,47 @@ ApplicationWindow {
     Rectangle {
         anchors.fill: parent; radius: root.visibility === Window.Maximized ? 0 : Theme.windowRadius
         gradient: Gradient {
-            GradientStop { position: 0; color: Theme.dark ? "#293949" : "#dce8f5" }
-            GradientStop { position: 0.44; color: Theme.dark ? "#1c232c" : "#eef4fa" }
-            GradientStop { position: 1; color: Theme.background }
+            orientation: Gradient.Horizontal
+            GradientStop { position: 0; color: Theme.dark ? "#29394a" : "#dce8f5" }
+            GradientStop { position: 0.34; color: Theme.dark ? "#34414b" : "#e3edf7" }
+            GradientStop { position: 0.60; color: Theme.dark ? "#393d43" : "#e7edf3" }
+            GradientStop { position: 0.84; color: Theme.dark ? "#302c24" : "#eaedf1" }
+            GradientStop { position: 1; color: Theme.dark ? "#24231c" : "#eff0ee" }
+        }
+        // Diffuse color from the edges of the scene, below the controls.
+        Canvas {
+            anchors.fill: parent
+            visible: Theme.dark
+            onWidthChanged: requestPaint()
+            onHeightChanged: requestPaint()
+            onVisibleChanged: if (visible) requestPaint()
+            onPaint: {
+                const ctx = getContext("2d")
+                ctx.reset()
+                ctx.beginPath()
+                ctx.roundedRect(0, 0, width, height, parent.radius, parent.radius)
+                ctx.clip()
+                ctx.scale(width, height)
+                function tint(x, y, radius, color) {
+                    const falloff = ctx.createRadialGradient(x, y, 0, x, y, radius)
+                    falloff.addColorStop(0, color)
+                    falloff.addColorStop(1, "rgba(0,0,0,0)")
+                    ctx.fillStyle = falloff
+                    ctx.fillRect(0, 0, 1, 1)
+                }
+                tint(0.19, 0.27, 0.37, "rgba(14,57,55,0.25)")
+                tint(0.62, 0.32, 0.28, "rgba(60,21,35,0.41)")
+                tint(0.97, 0.15, 0.32, "rgba(76,50,24,0.22)")
+            }
+        }
+        Rectangle {
+            anchors.fill: parent; radius: parent.radius
+            gradient: Gradient {
+                GradientStop { position: 0; color: "transparent" }
+                GradientStop { position: 0.2; color: Theme.dark ? "#18181b19" : "#30edf2f8" }
+                GradientStop { position: 0.44; color: Theme.dark ? "#75181a18" : "#80edf2f8" }
+                GradientStop { position: 0.94; color: Theme.background }
+            }
         }
     }
     WindowChrome {
@@ -80,11 +122,11 @@ ApplicationWindow {
     RowLayout {
         id: settingsBar
         visible: root.settingsVisible
-        x: Theme.pagePadding - 6; y: chrome.height + 4
-        width: root.width - x - Theme.pagePadding; height: 36
+        x: root.gutter; y: chrome.height + 14
+        width: root.width - x - root.gutter; height: 42
         spacing: 12
         SegmentedControl {
-            flat: true
+            large: true
             readonly property var sections: [qsTr("常规"), qsTr("音视频"), qsTr("输入"), qsTr("网络"), qsTr("连接")]
             model: sections.concat(root.components.available ? [qsTr("组件"), qsTr("关于")] : [qsTr("关于")])
             currentIndex: root.pageIndex === 5 ? model.length - 1 : root.pageIndex === 6 ? 4 : root.pageIndex === 8 ? 5 : root.settingsCategory
@@ -98,14 +140,14 @@ ApplicationWindow {
         Field {
             id: search
             searchable: true
-            implicitWidth: root.width < 800 ? 140 : 198
-            placeholderText: qsTr("查找设置")
+            implicitWidth: root.width < 850 ? 160 : 242
+            placeholderText: qsTr("搜索设置")
             onTextChanged: if (text !== "") root.pageIndex = 3
         }
     }
     ScrollView {
         id: scroll
-        x: 0; y: root.settingsVisible ? settingsBar.y + settingsBar.height + 8 : chrome.height + 6
+        x: 0; y: root.settingsVisible ? settingsBar.y + settingsBar.height + 24 : chrome.height
         width: root.width; height: root.height - y - 1
         clip: true
         contentWidth: availableWidth
@@ -117,17 +159,17 @@ ApplicationWindow {
             background: Item {}
         }
         Column {
-            x: Theme.pagePadding
-            width: scroll.availableWidth - 2 * Theme.pagePadding
-            spacing: host.notice !== "" ? 12 : 0
+            x: root.gutter
+            width: scroll.availableWidth - 2 * root.gutter
+            spacing: host.noticeIsError && host.notice !== "" ? 12 : 0
             Rectangle {
-                visible: host.notice !== ""
+                visible: host.noticeIsError && host.notice !== ""
                 width: parent.width
                 implicitHeight: noticeLabel.implicitHeight + 24
                 radius: 10; color: Theme.card; border.color: Theme.border
                 RowLayout {
                     anchors.fill: parent; anchors.margins: 12; spacing: 10
-                    Rectangle { width: 6; height: 6; radius: 2; color: host.noticeIsError ? "#e7b554" : Theme.success }
+                    Rectangle { width: 6; height: 6; radius: 2; color: "#e7b554" }
                     PanelText { id: noticeLabel; text: host.notice; color: Theme.secondary; font.pixelSize: 13; Layout.fillWidth: true; wrapMode: Text.Wrap }
                     PanelButton { subtle: true; symbol: "close"; Accessible.name: qsTr("关闭提示"); onClicked: host.clearNotice() }
                 }
@@ -137,9 +179,49 @@ ApplicationWindow {
                 width: parent.width
                 sourceComponent: [homePage, appsPage, clientsPage, settingsPage, logsPage, aboutPage, connectionPage, sessionsPage, componentsPage][root.pageIndex]
                 onLoaded: reveal.restart()
-                NumberAnimation { id: reveal; target: pageLoader; property: "opacity"; from: 0.45; to: 1; duration: Theme.motion ? 190 : 0; easing.type: Easing.OutCubic }
+                transform: Translate { id: pageOffset }
+                ParallelAnimation {
+                    id: reveal
+                    NumberAnimation { target: pageLoader; property: "opacity"; from: 0.45; to: 1; duration: Theme.motion ? 260 : 0; easing.type: Easing.OutCubic }
+                    NumberAnimation { target: pageOffset; property: "y"; from: 7; to: 0; duration: Theme.motion ? 260 : 0; easing.type: Easing.OutCubic }
+                }
             }
             Item { width: 1; height: 14 }
+        }
+    }
+    Rectangle {
+        id: toast
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.bottom: parent.bottom; anchors.bottomMargin: 28
+        width: Math.min(root.width - 2 * root.gutter, notice.implicitWidth + 72)
+        height: notice.implicitHeight + 26
+        radius: Math.min(29, height / 2)
+        color: Theme.dark ? "#f0222a36" : Theme.popup
+        border.color: Theme.border
+        opacity: host.notice && !host.noticeIsError ? 1 : 0
+        visible: opacity > 0
+        Behavior on opacity { NumberAnimation { duration: Theme.motion ? 180 : 0 } }
+        transform: Translate { y: Theme.motion ? (1 - toast.opacity) * 16 : 0 }
+        LineIcon {
+            x: 22; anchors.verticalCenter: parent.verticalCenter
+            name: "success"; ink: Theme.success; width: 18; height: 18
+        }
+        PanelText {
+            id: notice
+            x: 50; width: parent.width - 72
+            anchors.verticalCenter: parent.verticalCenter
+            color: Theme.text; wrapMode: Text.WrapAnywhere
+        }
+        Timer { id: toastTimer; interval: 3000; onTriggered: root.host.clearNotice() }
+        Connections {
+            target: root.host
+            function onNoticeChanged() {
+                toastTimer.stop()
+                if (root.host.notice && !root.host.noticeIsError) {
+                    notice.text = root.host.notice
+                    toastTimer.restart()
+                }
+            }
         }
     }
     Rectangle {
@@ -198,6 +280,7 @@ ApplicationWindow {
         HomePage {
             host: root.host; editor: appEditor; dialogs: deviceDialogs
             onNavigate: function(page) { root.pageIndex = page }
+            onShowHost: chrome.showHost()
         }
     }
     Component { id: componentsPage; ComponentsPage { manager: root.components } }
@@ -210,6 +293,7 @@ ApplicationWindow {
         SessionsPage {
             host: root.host; dialogs: deviceDialogs
             onNavigate: function(page) { root.pageIndex = page }
+            onShowHost: chrome.showHost()
             onVideoSettings: root.showVideoSettings()
         }
     }

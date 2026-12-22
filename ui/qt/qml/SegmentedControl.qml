@@ -5,35 +5,35 @@ Rectangle {
     id: control
     property var model: []
     property int currentIndex: 0
-    property bool flat: false
+    property bool large: false
+    readonly property bool spacious: large && Window.width >= 860
     signal activated(int index)
-    implicitWidth: items.implicitWidth + 8
-    implicitHeight: 34
+    implicitWidth: items.implicitWidth + 10
+    implicitHeight: large ? 42 : 38
     radius: height / 2
-    color: Theme.card
+    color: Theme.fill
+    border.color: Theme.border
     opacity: enabled ? 1 : 0.45
     Row {
         id: items
         anchors.centerIn: parent
-        spacing: control.flat ? 2 : 0
         Repeater {
             model: control.model
             delegate: AbstractButton {
                 id: segment
                 required property string modelData
                 required property int index
-                width: Math.max(control.flat ? 0 : 48, caption.implicitWidth + (control.flat ? 14 : 20))
-                height: 28
+                width: caption.implicitWidth + (control.spacious ? 40 : 22)
+                height: control.large ? 32 : 28
                 hoverEnabled: true
                 Accessible.name: modelData
                 onClicked: control.activated(index)
                 contentItem: PanelText {
                     id: caption
                     text: segment.modelData
-                    color: control.currentIndex === segment.index ? Theme.text : Theme.muted
-                    font.pixelSize: control.flat ? 12 : 13
-                    font.weight: control.flat ? Font.DemiBold : Font.Normal
-                    font.letterSpacing: control.flat ? 0.55 : 0
+                    color: control.currentIndex === segment.index || segment.hovered ? Theme.text : Theme.muted
+                    font.pixelSize: control.large ? 14 : 13
+                    font.weight: control.currentIndex === segment.index ? Font.Medium : Font.Normal
                     horizontalAlignment: Text.AlignHCenter
                     verticalAlignment: Text.AlignVCenter
                     scale: segment.down ? 0.96 : 1
@@ -46,7 +46,7 @@ Rectangle {
                         }
                     }
                 }
-                background: Rectangle { radius: height / 2; color: control.currentIndex === segment.index ? Theme.selected : segment.hovered ? Theme.hover : "transparent"; border.color: segment.visualFocus ? Theme.accent : "transparent" }
+                background: Rectangle { radius: height / 2; color: control.currentIndex === segment.index ? Theme.selected : "transparent"; border.color: segment.visualFocus ? Theme.accent : "transparent" }
             }
         }
     }

@@ -7,7 +7,7 @@ ComboBox {
     implicitWidth: 216
     leftPadding: 12
     rightPadding: 32
-    font.pixelSize: 13
+    font.pixelSize: 14
     hoverEnabled: true
     palette.text: Theme.text
     palette.buttonText: Theme.text
@@ -20,7 +20,7 @@ ComboBox {
     }
     indicator: LineIcon { name: "chevron"; width: 12; height: 12; x: control.width - 25; anchors.verticalCenter: parent.verticalCenter }
     background: Rectangle {
-        radius: 11; color: Theme.control; border.color: control.activeFocus ? Theme.accent : Theme.border
+        radius: 12; color: Theme.fill; border.color: control.activeFocus ? Theme.accent : Theme.border
         Rectangle { anchors.fill: parent; radius: parent.radius; color: control.hovered ? Theme.hover : "transparent" }
     }
     delegate: ItemDelegate {

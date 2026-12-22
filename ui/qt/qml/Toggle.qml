@@ -3,14 +3,15 @@ import QtQuick.Controls
 
 Switch {
     id: control
-    implicitWidth: 36
-    implicitHeight: 24
+    implicitWidth: 46
+    implicitHeight: 27
+    opacity: enabled ? 1 : 0.45
     indicator: Rectangle {
-        x: 0; y: 2; width: 36; height: 20; radius: 10
-        color: control.checked ? "#28bf71" : Theme.controlBorder
+        anchors.fill: parent; radius: height / 2
+        color: control.checked ? "#29c86b" : Theme.dark ? "#30ffffff" : Theme.controlBorder
         border.color: control.activeFocus ? Theme.accent : "transparent"
         Rectangle {
-            x: control.checked ? 19 : 3; y: 3; width: 14; height: 14; radius: 7
+            x: control.checked ? 22 : 3; y: 3; width: 21; height: 21; radius: height / 2
             color: "white"
             Behavior on x { NumberAnimation { duration: Theme.motion ? 200 : 0; easing.type: Easing.OutBack } }
         }

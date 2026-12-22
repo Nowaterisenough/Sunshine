@@ -9,6 +9,7 @@ ColumnLayout {
     property int category: 0
     readonly property string platform: host.config.platform || ""
     property string searchTerm: ""
+    readonly property bool showMotion: searchTerm.trim() ? qsTr("动态效果").includes(searchTerm.trim()) : category === 0
     readonly property var displayedOptions: {
         const term = searchTerm.trim().toLowerCase()
         const candidates = term ? groups.reduce(function(all, group) { return all.concat(group) }, []) : groups[category]
@@ -33,8 +34,8 @@ ColumnLayout {
         [
             {title: qsTr("主机名称"), detail: qsTr("在 Moonlight 的主机列表中显示"), key: "sunshine_name", fallback: "", type: "text"},
             {title: qsTr("日志级别"), detail: qsTr("通常使用“信息”，排查问题时可改为“调试”"), key: "min_log_level", fallback: "2", type: "choice", choices: [{text: qsTr("调试"), value: "1"}, {text: qsTr("信息"), value: "2"}, {text: qsTr("警告"), value: "3"}, {text: qsTr("错误"), value: "4"}]},
-            {title: qsTr("自动结束串流"), detail: qsTr("最后一个视频客户端断开后结束串流"), key: "stop_on_last_video_session", fallback: "disabled", type: "toggle"},
-            {title: qsTr("同时结束应用"), detail: qsTr("自动结束串流时关闭应用，关闭此项可保留应用供重连"), key: "stop_and_terminate_on_last_video_session", fallback: "enabled", type: "toggle", requires: "stop_on_last_video_session"}
+            {title: qsTr("最后一台设备断开后结束串流"), detail: qsTr("最后一个视频客户端断开后结束串流"), key: "stop_on_last_video_session", fallback: "disabled", type: "toggle"},
+            {title: qsTr("串流结束时关闭应用"), detail: qsTr("自动结束串流时关闭应用，关闭此项可保留应用供重连"), key: "stop_and_terminate_on_last_video_session", fallback: "enabled", type: "toggle", requires: "stop_on_last_video_session"}
         ],
         [
             {title: qsTr("编码器"), detail: qsTr("自动选择适合此主机的编码后端"), key: "encoder", fallback: "", type: "choice", choices: encoderChoices()},
@@ -95,82 +96,99 @@ ColumnLayout {
         return choices
     }
     PanelText { visible: !host.connected; text: qsTr("连接主机后即可编辑设置。"); color: Theme.muted; Layout.bottomMargin: 12 }
-    SettingCard {
-        id: motionControl
-        title: qsTr("动态效果")
-        visible: page.searchTerm.trim() ? title.includes(page.searchTerm.trim()) : page.category === 0
-        SegmentedControl {
-            model: [qsTr("跟随系统"), qsTr("开启"), qsTr("关闭")]
-            currentIndex: Theme.preferences.motionMode
-            onActivated: function(index) { Theme.preferences.motionMode = index }
-        }
-    }
     SettingGroup {
-        visible: page.displayedOptions.length > 0
-    Repeater {
-        id: settingRows
-        model: page.displayedOptions
-        delegate: SettingCard {
-            id: row
-            required property var modelData
-            required property int index
-            grouped: true
-            last: index === settingRows.count - 1
-            readonly property bool valid: !fieldLoader.item || fieldLoader.item.acceptableInput === undefined || fieldLoader.item.acceptableInput
-            title: modelData.title
-            description: modelData.detail
-            Loader {
-                id: fieldLoader
-                enabled: host.connected && !host.busy && (!row.modelData.requires ||
-                         page.toggleOn(row.modelData.requires, "disabled"))
-                sourceComponent: row.modelData.type === "toggle" ? toggleEditor : row.modelData.type === "choice" ? choiceEditor : textEditor
-            }
-            Component {
-                id: toggleEditor
-                Toggle {
-                    Accessible.name: row.modelData.title
-                    checked: page.toggleOn(row.modelData.key, row.modelData.fallback)
-                    onClicked: host.setValue(row.modelData.key, row.modelData.boolValue ? String(checked) : checked ? "enabled" : "disabled")
+        visible: page.displayedOptions.length > 0 || page.showMotion
+        Repeater {
+            id: settingRows
+            model: page.displayedOptions
+            delegate: SettingCard {
+                id: row
+                required property var modelData
+                required property int index
+                grouped: true
+                last: index === settingRows.count - 1 && !page.showMotion
+                readonly property bool valid: !fieldLoader.item || fieldLoader.item.acceptableInput === undefined || fieldLoader.item.acceptableInput
+                title: modelData.title
+                description: page.category === 0 && !page.searchTerm.trim() ? "" : modelData.detail
+                Accessible.description: modelData.detail
+                HoverHandler { id: rowHover }
+                ToolTip.visible: rowHover.hovered && !row.description && row.modelData.detail !== ""
+                ToolTip.delay: 800
+                ToolTip.text: row.modelData.detail
+                Loader {
+                    id: fieldLoader
+                    enabled: host.connected && !host.busy && (!row.modelData.requires ||
+                             page.toggleOn(row.modelData.requires, "disabled"))
+                    sourceComponent: row.modelData.type === "toggle" ? toggleEditor : row.modelData.type === "choice" ? choiceEditor : textEditor
                 }
-            }
-            Component {
-                id: choiceEditor
-                Choice {
-                    model: row.modelData.choices
-                    textRole: "text"; valueRole: "value"
-                    currentIndex: {
-                        const value = page.current(row.modelData.key, row.modelData.fallback)
-                        return model.findIndex(function(option) { return option.value === value })
+                Component {
+                    id: toggleEditor
+                    Toggle {
+                        Accessible.name: row.modelData.title
+                        checked: page.toggleOn(row.modelData.key, row.modelData.fallback)
+                        onClicked: host.setValue(row.modelData.key, row.modelData.boolValue ? String(checked) : checked ? "enabled" : "disabled")
                     }
-                    displayText: currentIndex < 0 ? page.current(row.modelData.key, row.modelData.fallback) : currentText
-                    onActivated: host.setValue(row.modelData.key, currentValue)
                 }
-            }
-            Component {
-                id: textEditor
-                Field {
-                    text: page.current(row.modelData.key, row.modelData.fallback)
-                    placeholderText: qsTr("默认")
-                    validator: row.modelData.type === "number" ? numericValidator : null
-                    IntValidator { id: numericValidator; bottom: row.modelData.min || 0; top: row.modelData.max || 2147483647 }
-                    onTextEdited: if (acceptableInput) host.setValue(row.modelData.key, text)
-                    color: acceptableInput ? Theme.text : Theme.danger
+                Component {
+                    id: choiceEditor
+                    Choice {
+                        implicitWidth: 210
+                        model: row.modelData.choices
+                        textRole: "text"; valueRole: "value"
+                        currentIndex: {
+                            const value = page.current(row.modelData.key, row.modelData.fallback)
+                            return model.findIndex(function(option) { return option.value === value })
+                        }
+                        displayText: currentIndex < 0 ? page.current(row.modelData.key, row.modelData.fallback) : currentText
+                        onActivated: host.setValue(row.modelData.key, currentValue)
+                    }
+                }
+                Component {
+                    id: textEditor
+                    Field {
+                        implicitWidth: 210
+                        text: page.current(row.modelData.key, row.modelData.fallback)
+                        placeholderText: qsTr("默认")
+                        validator: row.modelData.type === "number" ? numericValidator : null
+                        IntValidator { id: numericValidator; bottom: row.modelData.min || 0; top: row.modelData.max || 2147483647 }
+                        onTextEdited: if (acceptableInput) host.setValue(row.modelData.key, text)
+                        color: acceptableInput ? Theme.text : Theme.danger
+                    }
                 }
             }
         }
+        SettingCard {
+            title: qsTr("动态效果")
+            grouped: true; last: true
+            visible: page.showMotion
+            SegmentedControl {
+                model: [qsTr("跟随系统"), qsTr("开启"), qsTr("关闭")]
+                currentIndex: Theme.preferences.motionMode
+                onActivated: function(index) { Theme.preferences.motionMode = index }
+            }
+        }
     }
-    }
-    PanelText { visible: !motionControl.visible && page.displayedOptions.length === 0; text: qsTr("没有匹配的设置"); color: Theme.muted; font.pixelSize: 13; Layout.topMargin: 20 }
-    RowLayout {
+    PanelText { visible: !page.showMotion && page.displayedOptions.length === 0; text: qsTr("没有匹配的设置"); color: Theme.muted; font.pixelSize: 13; Layout.topMargin: 20 }
+    Rectangle {
         visible: host.dirty || !page.inputsValid
-        Layout.fillWidth: true; Layout.topMargin: 8; spacing: 10
-        PanelText { text: !page.inputsValid ? qsTr("请修正标红的数值") : qsTr("有未保存的更改"); color: !page.inputsValid ? Theme.danger : host.dirty ? Theme.accent : Theme.muted; Layout.fillWidth: true; font.pixelSize: 12 }
-        PanelButton { text: qsTr("放弃更改"); subtle: true; enabled: host.dirty && !host.busy; onClicked: host.discardChanges() }
-        PanelButton { text: qsTr("保存设置"); primary: true; enabled: page.inputsValid && host.dirty && host.connected && !host.busy; onClicked: host.saveConfig() }
+        Layout.alignment: Qt.AlignHCenter; Layout.topMargin: 10
+        implicitWidth: actions.implicitWidth + 28; implicitHeight: 54
+        radius: 27; color: Theme.popup; border.color: Theme.border
+        Row {
+            id: actions
+            x: 22; anchors.verticalCenter: parent.verticalCenter; spacing: 14
+            PanelText {
+                anchors.verticalCenter: parent.verticalCenter
+                text: !page.inputsValid ? qsTr("请修正标红的数值") : qsTr("有未保存的更改")
+                color: page.inputsValid ? Theme.muted : Theme.danger
+            }
+            PanelButton { anchors.verticalCenter: parent.verticalCenter; text: qsTr("还原"); subtle: true; enabled: host.dirty && !host.busy; onClicked: host.discardChanges() }
+            PanelButton { text: qsTr("保存"); primary: true; enabled: page.inputsValid && host.dirty && host.connected && !host.busy; onClicked: host.saveConfig() }
+        }
     }
     ColumnLayout {
         Layout.fillWidth: true
-        visible: page.category === 3 && host.connected && page.platform === "windows"
+        visible: !page.searchTerm.trim() && page.category === 3 && host.connected && page.platform === "windows"
         // refreshShares emits stateChanged, which also drives the visible binding.
         onVisibleChanged: if (visible) Qt.callLater(refreshSharesIfVisible)
         function refreshSharesIfVisible() {
