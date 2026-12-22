@@ -81,7 +81,7 @@ def verify_layout(staging: Path, target: str) -> Path:
 def verify_launch(executable: Path, qt_root: str):
     environment = os.environ.copy()
     # A deployed package must find its own imports instead of the build machine's kit.
-    for name in ("QML_IMPORT_PATH", "QML2_IMPORT_PATH", "QT_PLUGIN_PATH", "QT_QPA_PLATFORM_PLUGIN_PATH",
+    for name in ("QML_IMPORT_PATH", "QML2_IMPORT_PATH", "QT_PLUGIN_PATH", "QT_QPA_PLATFORM", "QT_QPA_PLATFORM_PLUGIN_PATH",
                  "DYLD_LIBRARY_PATH", "DYLD_FRAMEWORK_PATH", "LD_LIBRARY_PATH"):
         environment.pop(name, None)
     if qt_root:

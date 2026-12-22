@@ -90,6 +90,10 @@ def main():
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
     environment = os.environ.copy()
+    # A deployed macOS bundle ships Cocoa, while the development kit also has offscreen.
+    platforms = args.binary.resolve().parent.parent / "PlugIns" / "platforms"
+    if (platforms / "libqcocoa.dylib").is_file():
+        environment.pop("QT_QPA_PLATFORM", None)
     # Windows GUI executables otherwise send Qt warnings to the debugger only.
     environment["QT_FORCE_STDERR_LOGGING"] = "1"
     for name in ("QML_IMPORT_PATH", "QML2_IMPORT_PATH", "QT_PLUGIN_PATH", "QT_QPA_PLATFORM_PLUGIN_PATH",
