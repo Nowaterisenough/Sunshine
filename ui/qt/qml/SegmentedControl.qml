@@ -7,10 +7,10 @@ Rectangle {
     property int currentIndex: 0
     property bool flat: false
     signal activated(int index)
-    implicitWidth: items.implicitWidth + (flat ? 0 : 4)
-    implicitHeight: flat ? 24 : 28
-    radius: 7
-    color: flat ? "transparent" : Theme.control
+    implicitWidth: items.implicitWidth + 8
+    implicitHeight: 34
+    radius: height / 2
+    color: Theme.card
     opacity: enabled ? 1 : 0.45
     Row {
         id: items
@@ -23,7 +23,7 @@ Rectangle {
                 required property string modelData
                 required property int index
                 width: Math.max(control.flat ? 0 : 48, caption.implicitWidth + (control.flat ? 14 : 20))
-                height: 24
+                height: 28
                 hoverEnabled: true
                 Accessible.name: modelData
                 onClicked: control.activated(index)
@@ -40,13 +40,13 @@ Rectangle {
                     transformOrigin: Item.Center
                     Behavior on scale {
                         NumberAnimation {
-                            duration: 140
+                            duration: Theme.motion ? 140 : 0
                             easing.type: Easing.BezierSpline
                             easing.bezierCurve: [0.2, 0.8, 0.2, 1, 1, 1]
                         }
                     }
                 }
-                background: Rectangle { radius: control.flat ? 6 : 5; color: control.currentIndex === segment.index ? (control.flat ? Theme.control : Theme.card) : segment.hovered ? Theme.hover : "transparent"; border.color: segment.visualFocus ? Theme.accent : "transparent" }
+                background: Rectangle { radius: height / 2; color: control.currentIndex === segment.index ? Theme.selected : segment.hovered ? Theme.hover : "transparent"; border.color: segment.visualFocus ? Theme.accent : "transparent" }
             }
         }
     }

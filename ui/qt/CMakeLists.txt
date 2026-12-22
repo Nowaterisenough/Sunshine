@@ -94,6 +94,7 @@ set_source_files_properties(qml/Theme.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 qt_add_qml_module(sunshine-gui
     URI Sunshine.Panel VERSION 1.0
     QML_FILES
+        qml/GlassSurface.qml qml/CoverArt.qml qml/AppEditor.qml qml/DeviceDialogs.qml qml/StreamHero.qml
         qml/Main.qml qml/Theme.qml qml/PanelText.qml qml/PanelButton.qml qml/SettingCard.qml
         qml/WindowChrome.qml qml/PanelDialog.qml qml/DialogActions.qml
         qml/SettingGroup.qml qml/SegmentedControl.qml qml/AppTile.qml qml/SessionsPage.qml
@@ -101,7 +102,7 @@ qt_add_qml_module(sunshine-gui
         qml/HomePage.qml qml/AppsPage.qml qml/ClientsPage.qml
         qml/SettingsPage.qml qml/LogsPage.qml qml/ConnectionPage.qml qml/AboutPage.qml qml/PairingWindow.qml
         qml/ReleaseNotesDialog.qml qml/ComponentsPage.qml
-    RESOURCES assets/sunshine-mark.svg assets/sunshine-mark-light.svg assets/sunshine-tray.svg)
+    RESOURCES assets/sunrise.jpg assets/sunshine-mark.svg assets/sunshine-mark-light.svg assets/sunshine-tray.svg)
 
 if(WIN32)
     set(_panel_destination "assets/gui")

@@ -67,6 +67,7 @@ namespace confighttp::runtime {
           session_obj["client_address"] = session_info.client_address;
           session_obj["state"] = session_info.state;
           session_obj["session_id"] = session_info.session_id;
+          session_obj["uptime_ms"] = session_info.uptime_ms;
           session_obj["width"] = session_info.width;
           session_obj["height"] = session_info.height;
           session_obj["fps"] = session_info.fps;

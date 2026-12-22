@@ -6,13 +6,17 @@ Dialog {
     padding: 18
     topPadding: 16
     font.pixelSize: Theme.bodySize
+    enter: Transition {
+        NumberAnimation { property: "scale"; from: 0.94; to: 1; duration: Theme.motion ? 220 : 0; easing.type: Easing.OutBack }
+        NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Theme.motion ? 140 : 0 }
+    }
     onOpened: {
         const confirm = standardButton(Dialog.Ok)
         const cancel = standardButton(Dialog.Cancel)
         if (confirm) confirm.text = qsTr("确认")
         if (cancel) cancel.text = qsTr("取消")
     }
-    background: Rectangle { radius: 14; color: Theme.card; border.color: Theme.border }
+    background: Rectangle { radius: 22; color: Theme.popup; border.color: Theme.border }
     header: Label {
         visible: text !== ""; text: dialog.title
         leftPadding: 18; rightPadding: 18; topPadding: 18

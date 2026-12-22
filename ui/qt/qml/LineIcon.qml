@@ -13,12 +13,35 @@ Canvas {
         c.reset()
         c.scale(width / 24, height / 24)
         c.strokeStyle = ink
-        c.lineWidth = 1.45
+        c.lineWidth = width < 22 ? 1.85 : 1.55
         c.lineCap = "round"
         c.lineJoin = "round"
         function line(x1, y1, x2, y2) { c.moveTo(x1, y1); c.lineTo(x2, y2) }
         c.beginPath()
-        if (name === "sun") {
+        if (name === "radio") {
+            c.arc(12, 12, 2, 0, Math.PI * 2)
+            for (let r of [6, 10]) {
+                for (let a of [0, Math.PI]) {
+                    c.moveTo(12 + r * Math.cos(a - 0.85), 12 + r * Math.sin(a - 0.85))
+                    c.arc(12, 12, r, a - 0.85, a + 0.85)
+                }
+            }
+        } else if (name === "tablet" || name === "phone") {
+            const inset = name === "phone" ? 6 : 4
+            c.roundedRect(inset, 2, 24 - 2 * inset, 20, 2, 2)
+            line(10, 19, 14, 19)
+        } else if (name === "laptop") {
+            c.roundedRect(4, 4, 16, 12, 1, 1)
+            c.moveTo(4, 16); c.lineTo(1, 20); c.lineTo(23, 20); c.lineTo(20, 16)
+        } else if (name === "devices") {
+            c.roundedRect(12, 8, 9, 14, 1.5, 1.5)
+            c.moveTo(17, 5); c.lineTo(17, 2); c.lineTo(3, 2); c.lineTo(3, 19); c.lineTo(9, 19)
+            line(16, 19, 17, 19)
+        } else if (name === "activity") {
+            c.moveTo(2, 12); c.lineTo(6, 12); c.lineTo(9, 3); c.lineTo(15, 21); c.lineTo(18, 12); c.lineTo(22, 12)
+        } else if (name === "right") {
+            c.moveTo(9, 5); c.lineTo(16, 12); c.lineTo(9, 19)
+        } else if (name === "sun") {
             c.arc(12, 12, 5, 0, Math.PI * 2)
             for (let i = 0; i < 8; ++i) { const a = i * Math.PI / 4; line(12 + Math.cos(a) * 8, 12 + Math.sin(a) * 8, 12 + Math.cos(a) * 10, 12 + Math.sin(a) * 10) }
         } else if (name === "panel") {

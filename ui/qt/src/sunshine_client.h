@@ -59,6 +59,7 @@ public:
     Q_INVOKABLE QString value(const QString &key, const QString &fallback = {}) const;
     Q_INVOKABLE void discardChanges();
     Q_INVOKABLE void saveConfig();
+    Q_INVOKABLE QUrl coverUrl(const QString &path) const;
     Q_INVOKABLE void saveApp(int index, const QVariantMap &fields);
     Q_INVOKABLE void deleteApp(int index);
     Q_INVOKABLE void pair(const QString &pin, const QString &name, const QString &pairingId = {});

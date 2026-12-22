@@ -46,11 +46,24 @@ ApplicationWindow {
     onPageIndexChanged: { if (scroll.contentItem) scroll.contentItem.contentY = 0 }
     Connections { target: host; function onStateChanged() { if (host.setupRequired || host.loginRequired) root.pageIndex = 6 } }
 
-    Rectangle { anchors.fill: parent; radius: root.visibility === Window.Maximized ? 0 : Theme.windowRadius; color: Theme.background }
+    function showVideoSettings() {
+        search.clear()
+        settingsCategory = 1
+        pageIndex = 3
+    }
+    Rectangle {
+        anchors.fill: parent; radius: root.visibility === Window.Maximized ? 0 : Theme.windowRadius
+        gradient: Gradient {
+            GradientStop { position: 0; color: Theme.dark ? "#293949" : "#dce8f5" }
+            GradientStop { position: 0.44; color: Theme.dark ? "#1c232c" : "#eef4fa" }
+            GradientStop { position: 1; color: Theme.background }
+        }
+    }
     WindowChrome {
         id: chrome
         width: parent.width
         window: root
+        host: root.host
         updates: root.updates
         currentPage: root.pageIndex === 8 ? 3 : root.pageIndex
         onNavigate: function(page) { root.pageIndex = page }
@@ -63,11 +76,12 @@ ApplicationWindow {
         }
         onRefresh: { host.refresh(); if (root.pageIndex === 4) host.refreshLogs() }
     }
+    Shortcut { sequence: "Ctrl+,"; onActivated: root.pageIndex = 3 }
     RowLayout {
         id: settingsBar
         visible: root.settingsVisible
         x: Theme.pagePadding - 6; y: chrome.height + 4
-        width: root.width - x - Theme.pagePadding; height: 28
+        width: root.width - x - Theme.pagePadding; height: 36
         spacing: 12
         SegmentedControl {
             flat: true
@@ -75,6 +89,7 @@ ApplicationWindow {
             model: sections.concat(root.components.available ? [qsTr("组件"), qsTr("关于")] : [qsTr("关于")])
             currentIndex: root.pageIndex === 5 ? model.length - 1 : root.pageIndex === 6 ? 4 : root.pageIndex === 8 ? 5 : root.settingsCategory
             onActivated: function(index) {
+                search.clear()
                 if (index < 4) { root.settingsCategory = index; root.pageIndex = 3 }
                 else root.pageIndex = index === 4 ? 6 : index === model.length - 1 ? 5 : 8
             }
@@ -82,6 +97,7 @@ ApplicationWindow {
         Item { Layout.fillWidth: true }
         Field {
             id: search
+            searchable: true
             implicitWidth: root.width < 800 ? 140 : 198
             placeholderText: qsTr("查找设置")
             onTextChanged: if (text !== "") root.pageIndex = 3
@@ -121,7 +137,7 @@ ApplicationWindow {
                 width: parent.width
                 sourceComponent: [homePage, appsPage, clientsPage, settingsPage, logsPage, aboutPage, connectionPage, sessionsPage, componentsPage][root.pageIndex]
                 onLoaded: reveal.restart()
-                NumberAnimation { id: reveal; target: pageLoader; property: "opacity"; from: 0; to: 1; duration: 100 }
+                NumberAnimation { id: reveal; target: pageLoader; property: "opacity"; from: 0.45; to: 1; duration: Theme.motion ? 190 : 0; easing.type: Easing.OutCubic }
             }
             Item { width: 1; height: 14 }
         }
@@ -175,13 +191,28 @@ ApplicationWindow {
             }
         }
     }
-    Component { id: homePage; HomePage { host: root.host; onNavigate: function(page) { root.pageIndex = page } } }
+    AppEditor { id: appEditor; host: root.host }
+    DeviceDialogs { id: deviceDialogs; host: root.host }
+    Component {
+        id: homePage
+        HomePage {
+            host: root.host; editor: appEditor; dialogs: deviceDialogs
+            onNavigate: function(page) { root.pageIndex = page }
+        }
+    }
     Component { id: componentsPage; ComponentsPage { manager: root.components } }
-    Component { id: appsPage; AppsPage { host: root.host } }
-    Component { id: clientsPage; ClientsPage { host: root.host } }
+    Component { id: appsPage; AppsPage { host: root.host; editor: appEditor } }
+    Component { id: clientsPage; ClientsPage { host: root.host; dialogs: deviceDialogs } }
     Component { id: settingsPage; SettingsPage { host: root.host; category: root.settingsCategory; searchTerm: search.text } }
     Component { id: logsPage; LogsPage { host: root.host } }
-    Component { id: sessionsPage; SessionsPage { host: root.host } }
+    Component {
+        id: sessionsPage
+        SessionsPage {
+            host: root.host; dialogs: deviceDialogs
+            onNavigate: function(page) { root.pageIndex = page }
+            onVideoSettings: root.showVideoSettings()
+        }
+    }
     Component {
         id: connectionPage
         ConnectionPage {

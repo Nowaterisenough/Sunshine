@@ -235,6 +235,21 @@ void SunshineClient::updateShares(const QString &id, const QString &path) {
             });
 }
 
+QUrl SunshineClient::coverUrl(const QString &path) const {
+    if (path.isEmpty() || path == "desktop") return {};
+    const QUrl url(path);
+    const auto file = QDir::fromNativeSeparators(url.isLocalFile() ? url.toLocalFile() : path);
+    if (file.startsWith("//") || (!url.scheme().isEmpty() && !QDir::isAbsolutePath(file))) return {};
+    const QDir base = m_executable.isEmpty() ? QDir(QCoreApplication::applicationDirPath() + "/../..")
+                                             : QFileInfo(m_executable).absoluteDir();
+    for (const auto &folder : {QStringLiteral("assets"), QStringLiteral("config/covers"), QString()}) {
+        const auto candidate = QDir(base.filePath(folder)).absoluteFilePath(file);
+        if (QFileInfo(candidate).isFile()) return QUrl::fromLocalFile(candidate);
+        if (QDir::isAbsolutePath(file)) break;
+    }
+    return {};
+}
+
 void SunshineClient::loadApps() {
     request("GET", "/api/apps", {}, [this](bool ok, const QJsonObject &obj, const QByteArray &) {
         if (ok) { m_apps = obj.value("apps").toArray(); emit appsChanged(); }

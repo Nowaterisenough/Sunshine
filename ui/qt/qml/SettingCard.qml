@@ -17,7 +17,7 @@ Rectangle {
     implicitHeight: wrapped ? words.implicitHeight + actions.implicitHeight + 34 : Math.max(minimumHeight, words.implicitHeight + verticalPadding, actions.implicitHeight + verticalPadding)
     Layout.fillWidth: true
     color: grouped ? "transparent" : Theme.card
-    radius: grouped ? 0 : 12
+    radius: grouped ? 0 : 17
     border.color: grouped ? "transparent" : Theme.border
     Rectangle { visible: card.grouped && !card.last; anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom; height: 1; color: Theme.divider }
     Rectangle {

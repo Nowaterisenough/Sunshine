@@ -7,6 +7,7 @@ ColumnLayout {
     id: page
     required property var host
     property int category: 0
+    readonly property string platform: host.config.platform || ""
     property string searchTerm: ""
     readonly property var displayedOptions: {
         const term = searchTerm.trim().toLowerCase()
@@ -37,7 +38,7 @@ ColumnLayout {
         ],
         [
             {title: qsTr("编码器"), detail: qsTr("自动选择适合此主机的编码后端"), key: "encoder", fallback: "", type: "choice", choices: encoderChoices()},
-            ...(host.config.platform === "macos" ? [] : [{
+            ...(page.platform === "macos" ? [] : [{
                 title: qsTr("NVENC 编码遍数"),
                 detail: qsTr("自动模式下，HEVC 和 AV1 从 119.88 FPS 起使用单遍编码"),
                 key: "nvenc_twopass", fallback: "quarter_res", type: "choice",
@@ -76,14 +77,13 @@ ColumnLayout {
     function audioSetting(key, title, detail) {
         const options = [{text: qsTr("自动"), value: ""}]
         for (const d of (host.audioOutputs || [])) {
-            if (d.id && d.name && (d.state === "active" || current(key, "") === d.id))
+            if (d.id && d.name && (d.state === "active" || host.value(key, "") === d.id))
                 options.push({text: d.name, value: d.id})
         }
         return {title: title, detail: detail, key: key, fallback: "",
                 type: options.length > 1 ? "choice" : "text", choices: options}
     }
     function encoderChoices() {
-        const platform = host.config.platform || ""
         let choices = [{text: qsTr("自动"), value: ""}]
         if (platform === "macos") choices.push({text: "VideoToolbox", value: "videotoolbox"})
         else {
@@ -95,6 +95,16 @@ ColumnLayout {
         return choices
     }
     PanelText { visible: !host.connected; text: qsTr("连接主机后即可编辑设置。"); color: Theme.muted; Layout.bottomMargin: 12 }
+    SettingCard {
+        id: motionControl
+        title: qsTr("动态效果")
+        visible: page.searchTerm.trim() ? title.includes(page.searchTerm.trim()) : page.category === 0
+        SegmentedControl {
+            model: [qsTr("跟随系统"), qsTr("开启"), qsTr("关闭")]
+            currentIndex: Theme.preferences.motionMode
+            onActivated: function(index) { Theme.preferences.motionMode = index }
+        }
+    }
     SettingGroup {
         visible: page.displayedOptions.length > 0
     Repeater {
@@ -117,10 +127,10 @@ ColumnLayout {
             }
             Component {
                 id: toggleEditor
-                SegmentedControl {
-                    model: [qsTr("关闭"), qsTr("开启")]
-                    currentIndex: page.toggleOn(row.modelData.key, row.modelData.fallback) ? 1 : 0
-                    onActivated: function(index) { host.setValue(row.modelData.key, row.modelData.boolValue ? String(index === 1) : index === 1 ? "enabled" : "disabled") }
+                Toggle {
+                    Accessible.name: row.modelData.title
+                    checked: page.toggleOn(row.modelData.key, row.modelData.fallback)
+                    onClicked: host.setValue(row.modelData.key, row.modelData.boolValue ? String(checked) : checked ? "enabled" : "disabled")
                 }
             }
             Component {
@@ -143,23 +153,24 @@ ColumnLayout {
                     placeholderText: qsTr("默认")
                     validator: row.modelData.type === "number" ? numericValidator : null
                     IntValidator { id: numericValidator; bottom: row.modelData.min || 0; top: row.modelData.max || 2147483647 }
-                    onEditingFinished: if (acceptableInput) host.setValue(row.modelData.key, text)
+                    onTextEdited: if (acceptableInput) host.setValue(row.modelData.key, text)
                     color: acceptableInput ? Theme.text : Theme.danger
                 }
             }
         }
     }
     }
-    PanelText { visible: page.displayedOptions.length === 0; text: qsTr("没有匹配的设置"); color: Theme.muted; font.pixelSize: 13; Layout.topMargin: 20 }
+    PanelText { visible: !motionControl.visible && page.displayedOptions.length === 0; text: qsTr("没有匹配的设置"); color: Theme.muted; font.pixelSize: 13; Layout.topMargin: 20 }
     RowLayout {
-        Layout.fillWidth: true; Layout.topMargin: 20; spacing: 10
-        PanelText { text: !page.inputsValid ? qsTr("请修正标红的数值") : host.dirty ? qsTr("有未保存的更改") : qsTr("设置与主机同步"); color: !page.inputsValid ? Theme.danger : host.dirty ? Theme.accent : Theme.muted; Layout.fillWidth: true; font.pixelSize: 12 }
+        visible: host.dirty || !page.inputsValid
+        Layout.fillWidth: true; Layout.topMargin: 8; spacing: 10
+        PanelText { text: !page.inputsValid ? qsTr("请修正标红的数值") : qsTr("有未保存的更改"); color: !page.inputsValid ? Theme.danger : host.dirty ? Theme.accent : Theme.muted; Layout.fillWidth: true; font.pixelSize: 12 }
         PanelButton { text: qsTr("放弃更改"); subtle: true; enabled: host.dirty && !host.busy; onClicked: host.discardChanges() }
         PanelButton { text: qsTr("保存设置"); primary: true; enabled: page.inputsValid && host.dirty && host.connected && !host.busy; onClicked: host.saveConfig() }
     }
     ColumnLayout {
         Layout.fillWidth: true
-        visible: page.category === 3 && host.connected && host.config.platform === "windows"
+        visible: page.category === 3 && host.connected && page.platform === "windows"
         // refreshShares emits stateChanged, which also drives the visible binding.
         onVisibleChanged: if (visible) Qt.callLater(refreshSharesIfVisible)
         function refreshSharesIfVisible() {
